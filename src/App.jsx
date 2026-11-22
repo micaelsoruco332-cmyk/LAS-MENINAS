@@ -2,12 +2,51 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { products } from "./data/products.js";
 
 const categories = ["Todo", "Conjuntos", "Corpiños & bombachas", "Bodies", "Pijamas", "Sale"];
+const sizes = ["S", "M", "L", "XL"];
+const colors = [
+  { value: "Rojo", swatch: "red" },
+  { value: "Blanco", swatch: "white" },
+  { value: "Negro", swatch: "black" }
+];
+const demoShippingRates = [
+  { id: "home", name: "Entrega a domicilio", price: 5000 },
+  { id: "branch", name: "Retiro en sucursal", price: 3500 }
+];
+const CART_STORAGE_KEY = "las-meninas-cart";
 const formatPrice = (amount) =>
   new Intl.NumberFormat("es-AR", {
     style: "currency",
     currency: "ARS",
     maximumFractionDigits: 0
   }).format(amount);
+
+function loadCart() {
+  try {
+    const storedCart = window.localStorage.getItem(CART_STORAGE_KEY);
+    if (!storedCart) return [];
+
+    const entries = JSON.parse(storedCart);
+    const isValidCart = Array.isArray(entries) && entries.every((entry) =>
+      entry
+      && products.some((product) => product.id === entry.id)
+      && sizes.includes(entry.size)
+      && colors.some((color) => color.value === entry.color)
+      && Number.isSafeInteger(entry.quantity)
+      && entry.quantity > 0);
+
+    if (!isValidCart) throw new Error("El carrito guardado tiene un formato inválido.");
+
+    return entries.map((entry) => ({
+      ...products.find((product) => product.id === entry.id),
+      size: entry.size,
+      color: entry.color,
+      quantity: entry.quantity
+    }));
+  } catch (error) {
+    console.error("No se pudo recuperar el carrito guardado.", error);
+    return [];
+  }
+}
 
 function Header({ itemCount, onOpenCart }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -17,7 +56,7 @@ function Header({ itemCount, onOpenCart }) {
   return (
     <header className="site-header">
       <a className="wordmark" href="#inicio" onClick={closeMenu} aria-label="LAS MENINAS, inicio">
-        LAS MENINAS<span className="wordmark-dot">.</span>
+        LAS MENINAS<span className="wordmark-dot"></span>
       </a>
       <button
         className="menu-toggle"
@@ -34,7 +73,7 @@ function Header({ itemCount, onOpenCart }) {
         <a href="#ventas" onClick={closeMenu}>Ventas</a>
         <a href="#nosotros" onClick={closeMenu}>Nosotras</a>
         <a href="#origen" onClick={closeMenu}>De dónde somos</a>
-        <a href="#terminos" onClick={closeMenu}>Términos</a>
+        <a href="#preguntas-frecuentes" onClick={closeMenu}>Preguntas frecuentes</a>
       </nav>
       <button className="cart-trigger" type="button" onClick={onOpenCart} aria-label={`Abrir carrito, ${itemCount} productos`}>
         <span className="cart-trigger-label">Tu bolsa</span>
@@ -76,7 +115,7 @@ function Hero() {
   );
 }
 
-function ProductCard({ product, onAdd, onOpen }) {
+function ProductCard({ product, onOpen }) {
   return (
     <article className="product-card">
       <div className="product-image-wrap">
@@ -93,10 +132,10 @@ function ProductCard({ product, onAdd, onOpen }) {
         <button
           className="quick-add"
           type="button"
-          onClick={() => onAdd(product)}
-          aria-label={`Agregar ${product.name} a tu bolsa`}
+          onClick={() => onOpen(product)}
+          aria-label={`Elegir talle y color de ${product.name}`}
         >
-          <span aria-hidden="true">+</span> Agregar
+          <span aria-hidden="true">↗</span> Elegir opciones
         </button>
       </div>
       <div className="product-meta">
@@ -121,11 +160,15 @@ function ProductCard({ product, onAdd, onOpen }) {
 function ProductDetailDialog({ product, onAdd, onClose }) {
   const dialogRef = useRef(null);
   const [activePhoto, setActivePhoto] = useState(0);
+  const [selectedSize, setSelectedSize] = useState("");
+  const [selectedColor, setSelectedColor] = useState("");
   const photos = product?.gallery ?? [];
 
   useEffect(() => {
     const dialog = dialogRef.current;
     setActivePhoto(0);
+    setSelectedSize("");
+    setSelectedColor("");
     if (product && dialog && !dialog.open) dialog.showModal();
     if (!product && dialog?.open) dialog.close();
   }, [product]);
@@ -187,19 +230,71 @@ function ProductDetailDialog({ product, onAdd, onClose }) {
               <div><dt>Material</dt><dd>{product.material}</dd></div>
               <div><dt>Calce</dt><dd>{product.fit}</dd></div>
               <div><dt>Talles</dt><dd>{product.sizes}</dd></div>
+              <div><dt>Peso (aprox.)</dt><dd>{product.weight} g</dd></div>
+              <div><dt>Medidas (aprox.)</dt><dd>{product.length} × {product.width} × {product.height} cm</dd></div>
               <div><dt>Cuidado</dt><dd>{product.care}</dd></div>
             </dl>
+            <fieldset className="size-selector">
+              <legend>Elegí tu talle</legend>
+              <div className="size-options">
+                {sizes.map((size, index) => {
+                  const inputId = `product-${product.id}-size-${size}`;
+                  return (
+                    <React.Fragment key={size}>
+                      <input
+                        className="size-option-input"
+                        id={inputId}
+                        type="radio"
+                        name={`product-${product.id}-size`}
+                        value={size}
+                        checked={selectedSize === size}
+                        onChange={(event) => setSelectedSize(event.target.value)}
+                        required={index === 0}
+                      />
+                      <label className="size-option-label" htmlFor={inputId}>{size}</label>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            </fieldset>
+            <fieldset className="color-selector">
+              <legend>Elegí tu color</legend>
+              <div className="color-options">
+                {colors.map((color, index) => {
+                  const inputId = `product-${product.id}-color-${color.swatch}`;
+                  return (
+                    <React.Fragment key={color.value}>
+                      <input
+                        className="size-option-input"
+                        id={inputId}
+                        type="radio"
+                        name={`product-${product.id}-color`}
+                        value={color.value}
+                        checked={selectedColor === color.value}
+                        onChange={(event) => setSelectedColor(event.target.value)}
+                        required={index === 0}
+                      />
+                      <label className="color-option-label" htmlFor={inputId}>
+                        <span className={`color-swatch color-swatch-${color.swatch}`} aria-hidden="true" />
+                        {color.value}
+                      </label>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            </fieldset>
             <button
               className="button button-dark detail-add-button"
               type="button"
+              disabled={!selectedSize || !selectedColor}
               onClick={() => {
-                onAdd(product);
+                onAdd(product, selectedSize, selectedColor);
                 onClose();
               }}
             >
               Agregar a tu bolsa <span aria-hidden="true">↗</span>
             </button>
-            <p className="detail-note">Fotos y características de ejemplo. Consultá disponibilidad de talles.</p>
+            <p className="detail-note">Peso y medidas de empaque orientativos de ejemplo; confirmalos antes de cotizar. Consultá disponibilidad de talles.</p>
           </div>
         </div>
       )}
@@ -207,7 +302,7 @@ function ProductDetailDialog({ product, onAdd, onClose }) {
   );
 }
 
-function CartDrawer({ open, items, onClose, onQuantityChange }) {
+function CartDrawer({ open, items, shippingInfo, onClose, onQuantityChange, onCheckout }) {
   const dialogRef = useRef(null);
   const itemCount = items.reduce((count, item) => count + item.quantity, 0);
   const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -245,27 +340,33 @@ function CartDrawer({ open, items, onClose, onQuantityChange }) {
         <>
           <div className="cart-lines">
             {items.map((item) => (
-              <article className="cart-line" key={item.id}>
+              <article className="cart-line" key={`${item.id}-${item.size}-${item.color}`}>
                 <img src={item.image} alt="" />
                 <div className="cart-line-info">
                   <p>{item.category}</p>
                   <h3>{item.name}</h3>
+                  <p className="cart-line-size">Talle: {item.size} · Color: {item.color}</p>
                   <strong>{formatPrice(item.price)}</strong>
-                  <div className="quantity-control" aria-label={`Cantidad de ${item.name}`}>
-                    <button type="button" onClick={() => onQuantityChange(item.id, -1)} aria-label={`Quitar una unidad de ${item.name}`}>−</button>
+                  <div className="quantity-control" aria-label={`Cantidad de ${item.name}, talle ${item.size}, color ${item.color}`}>
+                    <button type="button" onClick={() => onQuantityChange(item.id, item.size, item.color, -1)} aria-label={`Quitar una unidad de ${item.name}, talle ${item.size}, color ${item.color}`}>−</button>
                     <span>{item.quantity}</span>
-                    <button type="button" onClick={() => onQuantityChange(item.id, 1)} aria-label={`Agregar una unidad de ${item.name}`}>+</button>
+                    <button type="button" onClick={() => onQuantityChange(item.id, item.size, item.color, 1)} aria-label={`Agregar una unidad de ${item.name}, talle ${item.size}, color ${item.color}`}>+</button>
                   </div>
                 </div>
-                <button className="remove-item" type="button" onClick={() => onQuantityChange(item.id, -item.quantity)} aria-label={`Eliminar ${item.name}`}>×</button>
+                <button className="remove-item" type="button" onClick={() => onQuantityChange(item.id, item.size, item.color, -item.quantity)} aria-label={`Eliminar ${item.name}, talle ${item.size}, color ${item.color}`}>×</button>
               </article>
             ))}
           </div>
           <div className="cart-summary">
             <div className="cart-total"><span>Subtotal</span><strong>{formatPrice(total)}</strong></div>
             <p>Envío e impuestos se calculan al coordinar tu compra.</p>
-            <button className="button button-dark checkout-button" type="button" disabled>
-              Próximamente: finalizar compra
+            {shippingInfo && (
+              <p className="shipping-summary">
+                Datos guardados para {shippingInfo.fullName} · {shippingInfo.city}, {shippingInfo.province}
+              </p>
+            )}
+            <button className="button button-dark checkout-button" type="button" onClick={onCheckout}>
+              Finalizar compra
             </button>
             <button className="text-link continue-link" type="button" onClick={onClose}>Seguir mirando</button>
           </div>
@@ -275,11 +376,225 @@ function CartDrawer({ open, items, onClose, onQuantityChange }) {
   );
 }
 
+const emptyShippingInfo = {
+  fullName: "",
+  email: "",
+  phone: "",
+  address: "",
+  apartment: "",
+  city: "",
+  province: "",
+  postalCode: "",
+  instructions: ""
+};
+
+function ShippingDialog({ open, initialValues, shipment, subtotal, onClose, onQuote }) {
+  const dialogRef = useRef(null);
+  const formRef = useRef(null);
+  const [values, setValues] = useState(initialValues ?? emptyShippingInfo);
+  const [quoteResult, setQuoteResult] = useState(undefined);
+  const [quoteError, setQuoteError] = useState("");
+  const [isQuoting, setIsQuoting] = useState(false);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (open) {
+      setValues(initialValues ?? emptyShippingInfo);
+      if (dialog && !dialog.open) dialog.showModal();
+    }
+    if (!open && dialog?.open) dialog.close();
+  }, [open, initialValues]);
+
+  useEffect(() => {
+    if (open) {
+      setQuoteResult(undefined);
+      setQuoteError("");
+      setIsQuoting(false);
+    }
+  }, [open]);
+
+  const updateValue = (event) => {
+    const { name, value } = event.currentTarget;
+    setValues((current) => ({ ...current, [name]: value }));
+    setQuoteResult(undefined);
+    setQuoteError("");
+  };
+
+  const showDemoQuote = () => {
+    if (!formRef.current?.reportValidity()) return;
+    setQuoteError("");
+    setQuoteResult({ mode: "demo", rates: demoShippingRates });
+    onQuote(values);
+  };
+
+  const quoteShipping = async (event) => {
+    event.preventDefault();
+    setIsQuoting(true);
+    setQuoteError("");
+    setQuoteResult(undefined);
+    try {
+      const response = await fetch("/api/envio/cotizar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ postalCode: values.postalCode, ...shipment })
+      });
+      const responseText = await response.text();
+      let data;
+      if (responseText.trim()) {
+        try {
+          data = JSON.parse(responseText);
+        } catch {
+          if (response.status === 404) {
+            throw new Error("No se encontró /api/envio/cotizar. Reiniciá Vite para cargar el proxy del backend.");
+          }
+          if (response.status >= 502) {
+            throw new Error("No se pudo conectar al backend. Verificá que esté iniciado en el puerto 3001.");
+          }
+          throw new Error(`El servidor respondió con HTTP ${response.status} y un formato que no es JSON.`);
+        }
+      }
+      if (!response.ok) {
+        if (response.status === 404) {
+          throw new Error("No se encontró /api/envio/cotizar. Reiniciá Vite para cargar el proxy del backend.");
+        }
+        if (response.status >= 502 && data === undefined) {
+          throw new Error("No se pudo conectar al backend. Verificá que esté iniciado en el puerto 3001.");
+        }
+        throw new Error(data?.message || `No se pudo cotizar el envío (${response.status}).`);
+      }
+      if (data === undefined) {
+        throw new Error("El backend respondió vacío. Revisá la respuesta de la API de Correo.");
+      }
+      setQuoteResult(data);
+      onQuote(values);
+    } catch (error) {
+      setQuoteError(error instanceof TypeError
+        ? "No se pudo conectar al servidor. Verificá el backend en el puerto 3001 y reiniciá Vite."
+        : error instanceof Error ? error.message : "No se pudo cotizar el envío.");
+    } finally {
+      setIsQuoting(false);
+    }
+  };
+
+  return (
+    <dialog
+      className="shipping-dialog"
+      ref={dialogRef}
+      aria-labelledby="shipping-title"
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === dialogRef.current) onClose();
+      }}
+    >
+      <div className="shipping-heading">
+        <div>
+          <p className="eyebrow">Último paso</p>
+          <h2 id="shipping-title">Datos de envío</h2>
+        </div>
+        <button className="close-button" type="button" onClick={onClose} aria-label="Cerrar datos de envío">×</button>
+      </div>
+      <form
+        className="shipping-form"
+        ref={formRef}
+        onSubmit={quoteShipping}
+      >
+        <p className="shipping-intro">Completá tus datos para coordinar la entrega.</p>
+        <p className="shipment-estimate">
+          Paquete estimado: {shipment.weight} g · {shipment.length} × {shipment.width} × {shipment.height} cm.
+          Se suman pesos y alturas por cantidad; largo y ancho toman el máximo del carrito.
+        </p>
+        <div className="shipping-fields">
+          <label className="shipping-field shipping-field-wide">
+            Nombre y apellido
+            <input name="fullName" autoComplete="name" value={values.fullName} onChange={updateValue} required />
+          </label>
+          <label className="shipping-field">
+            Correo electrónico
+            <input name="email" type="email" autoComplete="email" value={values.email} onChange={updateValue} required />
+          </label>
+          <label className="shipping-field">
+            Teléfono o WhatsApp
+            <input name="phone" type="tel" autoComplete="tel" value={values.phone} onChange={updateValue} required />
+          </label>
+          <label className="shipping-field shipping-field-wide">
+            Calle y número
+            <input name="address" autoComplete="street-address" value={values.address} onChange={updateValue} required />
+          </label>
+          <label className="shipping-field">
+            Piso o departamento (opcional)
+            <input name="apartment" autoComplete="address-line2" value={values.apartment} onChange={updateValue} />
+          </label>
+          <label className="shipping-field">
+            Código postal
+            <input
+              name="postalCode"
+              autoComplete="postal-code"
+              inputMode="numeric"
+              pattern="[0-9]{4}"
+              maxLength={4}
+              title="Ingresá un código postal de 4 dígitos."
+              value={values.postalCode}
+              onChange={updateValue}
+              required
+            />
+          </label>
+          <label className="shipping-field">
+            Ciudad o localidad
+            <input name="city" autoComplete="address-level2" value={values.city} onChange={updateValue} required />
+          </label>
+          <label className="shipping-field">
+            Provincia
+            <input name="province" autoComplete="address-level1" value={values.province} onChange={updateValue} required />
+          </label>
+          <label className="shipping-field shipping-field-wide">
+            Referencias para la entrega (opcional)
+            <textarea name="instructions" value={values.instructions} onChange={updateValue} rows="2" />
+          </label>
+        </div>
+        <p className="shipping-disclaimer">Guardar estos datos no confirma el pedido ni realiza un pago.</p>
+        <div className="shipping-actions">
+          <button className="text-link" type="button" onClick={onClose}>
+            {quoteResult !== undefined ? "Volver al carrito" : "Cancelar"}
+          </button>
+          <button className="button button-demo" type="button" onClick={showDemoQuote}>
+            Ver tarifas de prueba
+          </button>
+          <button className="button button-dark" type="submit" disabled={isQuoting}>
+            {isQuoting ? "Cotizando..." : "Cotizar envío"}
+          </button>
+        </div>
+        {quoteError && <p className="shipping-quote-error" role="alert">{quoteError}</p>}
+        {quoteResult?.mode === "demo" && (
+          <section className="shipping-demo-result" aria-live="polite">
+            <p className="shipping-demo-warning">Valores de prueba; no son tarifas reales de Correo Argentino.</p>
+            {quoteResult.rates.map((rate) => (
+              <article className="shipping-demo-rate" key={rate.id}>
+                <h3>{rate.name}</h3>
+                <p>Envío de prueba <strong>{formatPrice(rate.price)}</strong></p>
+                <p>Total estimado <strong>{formatPrice(subtotal + rate.price)}</strong></p>
+              </article>
+            ))}
+            <p className="shipping-demo-subtotal">Subtotal de productos: {formatPrice(subtotal)}</p>
+          </section>
+        )}
+        {quoteResult !== undefined && quoteResult?.mode !== "demo" && (
+          <details className="shipping-quote-result" open>
+            <summary>Respuesta de /api/envio/cotizar</summary>
+            <pre>{JSON.stringify(quoteResult, null, 2)}</pre>
+          </details>
+        )}
+      </form>
+    </dialog>
+  );
+}
+
 function App() {
   const [activeCategory, setActiveCategory] = useState("Todo");
   const [search, setSearch] = useState("");
-  const [cart, setCart] = useState([]);
+  const [cart, setCart] = useState(loadCart);
   const [cartOpen, setCartOpen] = useState(false);
+  const [shippingDialogOpen, setShippingDialogOpen] = useState(false);
+  const [shippingInfo, setShippingInfo] = useState(null);
   const [activeProduct, setActiveProduct] = useState(null);
   const [notice, setNotice] = useState("");
   const noticeTimer = useRef(null);
@@ -301,6 +616,13 @@ function App() {
   }, [activeCategory, search]);
 
   const itemCount = cart.reduce((total, item) => total + item.quantity, 0);
+  const subtotal = cart.reduce((total, item) => total + item.price * item.quantity, 0);
+  const shipment = useMemo(() => cart.reduce((packageSize, item) => ({
+    weight: packageSize.weight + item.weight * item.quantity,
+    height: packageSize.height + item.height * item.quantity,
+    width: Math.max(packageSize.width, item.width),
+    length: Math.max(packageSize.length, item.length)
+  }), { weight: 0, height: 0, width: 0, length: 0 }), [cart]);
 
   useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
 
@@ -310,20 +632,36 @@ function App() {
     noticeTimer.current = window.setTimeout(() => setNotice(""), 2400);
   };
 
-  const addToCart = (product) => {
+  useEffect(() => {
+    try {
+      const entries = cart.map(({ id, size, color, quantity }) => ({ id, size, color, quantity }));
+      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(entries));
+    } catch (error) {
+      console.error("No se pudo guardar el carrito en este navegador.", error);
+      showNotice("No se pudo guardar tu bolsa para la próxima visita.");
+    }
+  }, [cart]);
+
+  const addToCart = (product, size, color) => {
     setCart((current) => {
-      const existing = current.find((item) => item.id === product.id);
+      const existing = current.find((item) => item.id === product.id
+        && item.size === size
+        && item.color === color);
       if (existing) {
-        return current.map((item) => item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item);
+        return current.map((item) => item.id === product.id && item.size === size && item.color === color
+          ? { ...item, quantity: item.quantity + 1 }
+          : item);
       }
-      return [...current, { ...product, quantity: 1 }];
+      return [...current, { ...product, size, color, quantity: 1 }];
     });
-    showNotice(`${product.name} se agregó a tu bolsa`);
+    showNotice(`${product.name}, talle ${size} y color ${color}, se agregó a tu bolsa`);
   };
 
-  const changeQuantity = (productId, amount) => {
+  const changeQuantity = (productId, size, color, amount) => {
     setCart((current) => current
-      .map((item) => item.id === productId ? { ...item, quantity: item.quantity + amount } : item)
+      .map((item) => item.id === productId && item.size === size && item.color === color
+        ? { ...item, quantity: item.quantity + amount }
+        : item)
       .filter((item) => item.quantity > 0));
   };
 
@@ -383,7 +721,6 @@ function App() {
                 <ProductCard
                   key={product.id}
                   product={product}
-                  onAdd={addToCart}
                   onOpen={setActiveProduct}
                 />
               ))}
@@ -427,34 +764,69 @@ function App() {
         </section>
 
         <section className="origin-section" id="origen">
-          <p className="eyebrow">De acá, con amor</p>
-          <h2>Una tienda con raíces<br />en <em>Jujuy.</em></h2>
-          <p>Desde Jujuy elegimos cada pieza con dedicación. Este es nuestro lugar en el mundo y el punto de partida de LAS MENINAS.</p>
+          <p className="eyebrow">Nuestro local</p>
+          <h2>LAS MENINAS<br /><em>Jujuy.</em></h2>
+          <p>Boutique de carteras y ropa interior. Visitános o escribinos para más información.</p>
+          <address className="store-contact" aria-label="Información del local">
+            <a
+              className="store-contact-item"
+              href="https://www.google.com/maps/search/?api=1&query=El+Chichalero+495+esquina+El+Carnaval+Jujuy+Argentina"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <span className="store-contact-label">DOMICILIO</span>
+              <span className="store-contact-value">El Chichalero 495<br />Esquina El Carnaval</span>
+            </a>
+            <a className="store-contact-item" href="tel:+543884131698">
+              <span className="store-contact-label">CELU / WHATSAPP</span>
+              <span className="store-contact-value">388 413-1698</span>
+            </a>
+            <a
+              className="store-contact-item"
+              href="https://www.instagram.com/lasmeninas2/"
+              target="_blank"
+              rel="noreferrer"
+            >
+              <span className="store-contact-label">INSTAGRAM</span>
+              <span className="store-contact-value">@lasmeninas2</span>
+            </a>
+            <p className="store-contact-item">
+              <span className="store-contact-label">FACEBOOK</span>
+              <span className="store-contact-value">LAS MENINAS</span>
+            </p>
+          </address>
+          <a className="button button-dark faq-button" href="#preguntas-frecuentes">
+            Preguntas frecuentes <span aria-hidden="true">↓</span>
+          </a>
           <span className="origin-flower" aria-hidden="true">✳</span>
         </section>
 
-        <section className="terms-section" id="terminos">
+        <section className="terms-section" id="preguntas-frecuentes">
           <div className="terms-intro">
-            <p className="eyebrow">Antes de elegir</p>
-            <h2>Información importante</h2>
-            <p>Un resumen simple para comprar con tranquilidad.</p>
+            <p className="eyebrow">Te ayudamos a elegir</p>
+            <h2>Preguntas frecuentes</h2>
+            <p>Respuestas claras antes de hacer tu pedido.</p>
           </div>
           <div className="terms-list">
             <details>
-              <summary>Envíos y tiempos de entrega <span>+</span></summary>
-              <p>Completá aquí las zonas de envío, los servicios disponibles, los costos y los plazos de entrega antes de publicar la tienda.</p>
+              <summary>¿Cómo hago un pedido? <span>+</span></summary>
+              <p>Elegí un producto, talle y color, agregalo a tu bolsa y completá los datos de envío. La tienda todavía no procesa pagos ni confirma compras.</p>
             </details>
             <details>
-              <summary>Cambios y devoluciones <span>+</span></summary>
-              <p>Agregá aquí las condiciones de cambios y devoluciones de la tienda, y revisalas según la normativa vigente antes de publicar.</p>
+              <summary>¿Cuánto cuesta el envío y cuándo llega? <span>+</span></summary>
+              <p>Los importes que se muestran ahora son de prueba. Consultá el costo y el plazo real por WhatsApp antes de coordinar tu compra.</p>
             </details>
             <details>
-              <summary>Pagos y disponibilidad <span>+</span></summary>
-              <p>Los productos están sujetos a disponibilidad. Los medios de pago y las condiciones finales se confirmarán antes de habilitar el checkout.</p>
+              <summary>¿Qué talles y colores hay? <span>+</span></summary>
+              <p>La tienda muestra talles S, M, L y XL, y colores rojo, blanco y negro. La disponibilidad real se confirma antes de coordinar la compra.</p>
             </details>
             <details>
-              <summary>Términos y condiciones <span>+</span></summary>
-              <p>Los precios y condiciones de esta maqueta son ilustrativos. Antes de vender, completá los datos legales, fiscales, de contacto, entrega, cambios y privacidad de tu negocio.</p>
+              <summary>¿Qué medios de pago aceptan? <span>+</span></summary>
+              <p>El pago online todavía no está habilitado. Escribinos por WhatsApp para coordinar el medio de pago.</p>
+            </details>
+            <details>
+              <summary>¿Puedo cambiar o devolver un producto? <span>+</span></summary>
+              <p>Consultanos por WhatsApp antes de comprar para confirmar las condiciones de cambios y devoluciones.</p>
             </details>
           </div>
         </section>
@@ -463,12 +835,14 @@ function App() {
       <footer className="site-footer" id="contacto">
         <div className="footer-main">
           <a className="wordmark footer-wordmark" href="#inicio">LAS MENINAS<span className="wordmark-dot">.</span></a>
-          <p>Vestite para vos.</p>
-          <span className="footer-email">Sumá aquí tu WhatsApp o Instagram</span>
+          <p>Boutique de carteras y ropa interior.</p>
+          <a className="footer-email" href="https://wa.me/5493884131698" target="_blank" rel="noreferrer">
+            WhatsApp · 388 413-1698 <span aria-hidden="true">↗</span>
+          </a>
         </div>
         <div className="footer-bottom">
           <span>© 2026 LAS MENINAS</span>
-          <a href="#terminos">Términos y condiciones</a>
+          <a href="#preguntas-frecuentes">Preguntas frecuentes</a>
           <a href="#origen">Hecho en Jujuy</a>
         </div>
       </footer>
@@ -476,8 +850,18 @@ function App() {
       <CartDrawer
         open={cartOpen}
         items={cart}
+        shippingInfo={shippingInfo}
         onClose={() => setCartOpen(false)}
         onQuantityChange={changeQuantity}
+        onCheckout={() => setShippingDialogOpen(true)}
+      />
+      <ShippingDialog
+        open={shippingDialogOpen}
+        initialValues={shippingInfo}
+        shipment={shipment}
+        subtotal={subtotal}
+        onClose={() => setShippingDialogOpen(false)}
+        onQuote={setShippingInfo}
       />
       <ProductDetailDialog
         product={activeProduct}

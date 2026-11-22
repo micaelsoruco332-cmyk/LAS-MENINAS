@@ -16,7 +16,11 @@ export const products = [
     longDescription: "Un conjunto delicado con detalles de encaje para sumar un toque especial a todos los días.",
     material: "Microfibra y encaje",
     fit: "Calce suave, breteles regulables",
-    sizes: "Talles de ejemplo: 85, 90 y 95",
+    sizes: "S, M, L y XL",
+    weight: 180,
+    height: 4,
+    width: 18,
+    length: 24,
     care: "Lavar a mano con agua fría"
   },
   {
@@ -30,7 +34,11 @@ export const products = [
     longDescription: "Un básico liviano y cómodo, pensado para acompañarte con una sensación natural.",
     material: "Microfibra",
     fit: "Triángulo, sin aro, breteles regulables",
-    sizes: "Talles de ejemplo: 85, 90, 95 y 100",
+    sizes: "S, M, L y XL",
+    weight: 95,
+    height: 3,
+    width: 14,
+    length: 18,
     care: "Lavar a mano y secar a la sombra",
     badge: "Nuevo"
   },
@@ -46,7 +54,11 @@ export const products = [
     longDescription: "Una bombacha de tiro alto con detalles delicados y una cintura pensada para mayor comodidad.",
     material: "Microfibra y encaje",
     fit: "Tiro alto, cobertura clásica",
-    sizes: "Talles de ejemplo: S, M, L y XL",
+    sizes: "S, M, L y XL",
+    weight: 55,
+    height: 2,
+    width: 12,
+    length: 16,
     care: "Lavar a mano con agua fría"
   },
   {
@@ -60,7 +72,11 @@ export const products = [
     longDescription: "Una pieza versátil de encaje suave para usar como lencería o combinar con tus prendas favoritas.",
     material: "Encaje elastizado",
     fit: "Calce al cuerpo, espalda regulable",
-    sizes: "Talles de ejemplo: S, M, L y XL",
+    sizes: "S, M, L y XL",
+    weight: 150,
+    height: 4,
+    width: 18,
+    length: 24,
     care: "Lavar a mano y secar a la sombra"
   },
   {
@@ -75,7 +91,11 @@ export const products = [
     longDescription: "Un conjunto de líneas simples y textura suave, ideal para sumar un favorito a tu cajón.",
     material: "Microfibra suave",
     fit: "Corpiño soft, breteles regulables",
-    sizes: "Talles de ejemplo: 85, 90 y 95",
+    sizes: "S, M, L y XL",
+    weight: 190,
+    height: 4,
+    width: 18,
+    length: 24,
     care: "Lavar a mano con agua fría"
   },
   {
@@ -89,7 +109,11 @@ export const products = [
     longDescription: "Un conjunto de dos piezas con acabado satinado para acompañar tus momentos de descanso.",
     material: "Satén liviano",
     fit: "Camisa y pantalón de calce relajado",
-    sizes: "Talles de ejemplo: S, M, L y XL",
+    sizes: "S, M, L y XL",
+    weight: 360,
+    height: 6,
+    width: 24,
+    length: 32,
     care: "Lavar con agua fría en ciclo delicado"
   },
   {
@@ -103,7 +127,11 @@ export const products = [
     longDescription: "Un corpiño de soporte suave y diseño clásico, fácil de sumar a tus conjuntos favoritos.",
     material: "Microfibra",
     fit: "Con aro, breteles regulables",
-    sizes: "Talles de ejemplo: 85, 90, 95 y 100",
+    sizes: "S, M, L y XL",
+    weight: 125,
+    height: 3,
+    width: 14,
+    length: 18,
     care: "Lavar a mano y secar a la sombra"
   },
   {
@@ -117,7 +145,11 @@ export const products = [
     longDescription: "Una vedetina clásica, de tacto suave y terminaciones simples para usar todos los días.",
     material: "Microfibra",
     fit: "Calce clásico",
-    sizes: "Talles de ejemplo: S, M, L y XL",
+    sizes: "S, M, L y XL",
+    weight: 50,
+    height: 2,
+    width: 12,
+    length: 16,
     care: "Lavar a mano con agua fría"
   }
 ];

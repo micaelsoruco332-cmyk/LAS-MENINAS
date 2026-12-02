@@ -1,0 +1,20 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "las-meninas-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-02",
+  "workers_dev": true,
+  "vars": {
+    "FRONT_ORIGIN": "https://las-meninas.vercel.app"
+  },
+  "ratelimits": [
+    {
+      "name": "API_RATE_LIMITER",
+      "namespace_id": "927301",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    }
+  ]
+}

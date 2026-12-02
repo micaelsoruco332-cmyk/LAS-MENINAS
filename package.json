@@ -5,18 +5,27 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:backend": "node backend/server.js",
+    "dev:backend": "wrangler dev --config worker/wrangler.jsonc",
+    "worker:deploy": "wrangler deploy --config worker/wrangler.jsonc",
+    "test:worker": "node --test worker/src/index.test.js",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
-    "cors": "^2.8.6",
-    "express": "^5.3.0",
+    "exceljs": "^4.4.0",
+    "firebase": "^13.4.0",
+    "firebase-admin": "^14.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "vite": "^8.3.8"
+    "vite": "^8.3.8",
+    "wrangler": "^4.170.0"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.14.7",
+    "uuid": "^11.1.1",
+    "ws": "^8.23.1"
   },
   "description": "",
   "main": "index.js",

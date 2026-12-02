@@ -1,13 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { products } from "./data/products.js";
+import { products as demoProducts } from "./data/products.js";
 
-const categories = ["Todo", "Conjuntos", "Corpiños & bombachas", "Bodies", "Pijamas", "Sale"];
+const API_BASE_URL = (import.meta.env.VITE_API_URL || "/api").replace(/\/+$/, "");
+const PRODUCTS_PER_PAGE = 8;
 const sizes = ["S", "M", "L", "XL"];
-const colors = [
-  { value: "Rojo", swatch: "red" },
-  { value: "Blanco", swatch: "white" },
-  { value: "Negro", swatch: "black" }
-];
 const demoShippingRates = [
   { id: "home", name: "Entrega a domicilio", price: 5000 },
   { id: "branch", name: "Retiro en sucursal", price: 3500 }
@@ -20,7 +16,59 @@ const formatPrice = (amount) =>
     maximumFractionDigits: 0
   }).format(amount);
 
-function loadCart() {
+function sortSizeLabels(labels) {
+  const alphaSizes = ["XS", "S", "M", "L", "XL", "XXL", "XXXL"];
+  const uniqueSizeLabels = ["U", "UNICO", "ÚNICO"];
+  return [...labels].sort((left, right) => {
+    const leftNumber = /^\d+$/.test(left) ? Number(left) : null;
+    const rightNumber = /^\d+$/.test(right) ? Number(right) : null;
+    if (leftNumber !== null && rightNumber !== null) return leftNumber - rightNumber;
+    if (leftNumber !== null) return -1;
+    if (rightNumber !== null) return 1;
+
+    const leftIsUnique = uniqueSizeLabels.includes(left.toLocaleUpperCase("es"));
+    const rightIsUnique = uniqueSizeLabels.includes(right.toLocaleUpperCase("es"));
+    if (leftIsUnique || rightIsUnique) {
+      if (leftIsUnique && rightIsUnique) return left.localeCompare(right, "es", { sensitivity: "base" });
+      return leftIsUnique ? 1 : -1;
+    }
+
+    const leftAlphaIndex = alphaSizes.indexOf(left.toUpperCase());
+    const rightAlphaIndex = alphaSizes.indexOf(right.toUpperCase());
+    if (leftAlphaIndex !== -1 && rightAlphaIndex !== -1) return leftAlphaIndex - rightAlphaIndex;
+    if (leftAlphaIndex !== -1) return -1;
+    if (rightAlphaIndex !== -1) return 1;
+    return left.localeCompare(right, "es", { numeric: true, sensitivity: "base" });
+  });
+}
+
+function getProductSizeOptions(product) {
+  if (!Array.isArray(product?.variants)) return sizes;
+  return sortSizeLabels([...new Set(product.variants
+    .filter((variant) => Number(variant.stock) > 0 && variant.size != null)
+    .map((variant) => String(variant.size).trim())
+    .filter(Boolean))]);
+}
+
+function getProductColorValues(product) {
+  const colorValue = product?.color
+    ?? (Array.isArray(product?.colors) ? product.colors[0] : "");
+  const color = String(colorValue ?? "").trim();
+  return color ? [color] : [];
+}
+
+function getProductCollectionValues(product) {
+  if (!Array.isArray(product?.collections)) return [];
+  const uniqueCollections = new Map();
+  product.collections.forEach((collection) => {
+    const value = String(collection).trim();
+    const key = value.toLocaleLowerCase("es");
+    if (value && !uniqueCollections.has(key)) uniqueCollections.set(key, value);
+  });
+  return [...uniqueCollections.values()];
+}
+
+function loadCart(catalog) {
   try {
     const storedCart = window.localStorage.getItem(CART_STORAGE_KEY);
     if (!storedCart) return [];
@@ -28,18 +76,19 @@ function loadCart() {
     const entries = JSON.parse(storedCart);
     const isValidCart = Array.isArray(entries) && entries.every((entry) =>
       entry
-      && products.some((product) => product.id === entry.id)
-      && sizes.includes(entry.size)
-      && colors.some((color) => color.value === entry.color)
+      && catalog.some((product) => product.id === entry.id
+        && (!entry.color || getProductColorValues(product).includes(entry.color)))
+      && typeof entry.size === "string"
+      && entry.size.trim().length > 0
+      && entry.size.length <= 20
       && Number.isSafeInteger(entry.quantity)
       && entry.quantity > 0);
 
     if (!isValidCart) throw new Error("El carrito guardado tiene un formato inválido.");
 
     return entries.map((entry) => ({
-      ...products.find((product) => product.id === entry.id),
+      ...catalog.find((product) => product.id === entry.id),
       size: entry.size,
-      color: entry.color,
       quantity: entry.quantity
     }));
   } catch (error) {
@@ -133,9 +182,9 @@ function ProductCard({ product, onOpen }) {
           className="quick-add"
           type="button"
           onClick={() => onOpen(product)}
-          aria-label={`Elegir talle y color de ${product.name}`}
+          aria-label={`Elegir talle de ${product.name}`}
         >
-          <span aria-hidden="true">↗</span> Elegir opciones
+          <span aria-hidden="true">↗</span> Elegir talle
         </button>
       </div>
       <div className="product-meta">
@@ -146,6 +195,9 @@ function ProductCard({ product, onOpen }) {
               {product.name}
             </button>
           </h3>
+          {getProductColorValues(product).map((color) => (
+            <p className="product-color" key={color}>Color: {color}</p>
+          ))}
           <p className="product-description">{product.description}</p>
         </div>
         <div className="product-prices">
@@ -161,14 +213,13 @@ function ProductDetailDialog({ product, onAdd, onClose }) {
   const dialogRef = useRef(null);
   const [activePhoto, setActivePhoto] = useState(0);
   const [selectedSize, setSelectedSize] = useState("");
-  const [selectedColor, setSelectedColor] = useState("");
   const photos = product?.gallery ?? [];
+  const productSizes = getProductSizeOptions(product);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     setActivePhoto(0);
     setSelectedSize("");
-    setSelectedColor("");
     if (product && dialog && !dialog.open) dialog.showModal();
     if (!product && dialog?.open) dialog.close();
   }, [product]);
@@ -229,6 +280,9 @@ function ProductDetailDialog({ product, onAdd, onClose }) {
             <dl className="detail-specs">
               <div><dt>Material</dt><dd>{product.material}</dd></div>
               <div><dt>Calce</dt><dd>{product.fit}</dd></div>
+              {getProductColorValues(product).map((color) => (
+                <div key={color}><dt>Color</dt><dd>{color}</dd></div>
+              ))}
               <div><dt>Talles</dt><dd>{product.sizes}</dd></div>
               <div><dt>Peso (aprox.)</dt><dd>{product.weight} g</dd></div>
               <div><dt>Medidas (aprox.)</dt><dd>{product.length} × {product.width} × {product.height} cm</dd></div>
@@ -237,7 +291,7 @@ function ProductDetailDialog({ product, onAdd, onClose }) {
             <fieldset className="size-selector">
               <legend>Elegí tu talle</legend>
               <div className="size-options">
-                {sizes.map((size, index) => {
+                {productSizes.length > 0 ? productSizes.map((size, index) => {
                   const inputId = `product-${product.id}-size-${size}`;
                   return (
                     <React.Fragment key={size}>
@@ -254,41 +308,15 @@ function ProductDetailDialog({ product, onAdd, onClose }) {
                       <label className="size-option-label" htmlFor={inputId}>{size}</label>
                     </React.Fragment>
                   );
-                })}
-              </div>
-            </fieldset>
-            <fieldset className="color-selector">
-              <legend>Elegí tu color</legend>
-              <div className="color-options">
-                {colors.map((color, index) => {
-                  const inputId = `product-${product.id}-color-${color.swatch}`;
-                  return (
-                    <React.Fragment key={color.value}>
-                      <input
-                        className="size-option-input"
-                        id={inputId}
-                        type="radio"
-                        name={`product-${product.id}-color`}
-                        value={color.value}
-                        checked={selectedColor === color.value}
-                        onChange={(event) => setSelectedColor(event.target.value)}
-                        required={index === 0}
-                      />
-                      <label className="color-option-label" htmlFor={inputId}>
-                        <span className={`color-swatch color-swatch-${color.swatch}`} aria-hidden="true" />
-                        {color.value}
-                      </label>
-                    </React.Fragment>
-                  );
-                })}
+                }) : <p className="no-size-options">No hay talles disponibles.</p>}
               </div>
             </fieldset>
             <button
               className="button button-dark detail-add-button"
               type="button"
-              disabled={!selectedSize || !selectedColor}
+              disabled={!productSizes.includes(selectedSize)}
               onClick={() => {
-                onAdd(product, selectedSize, selectedColor);
+                onAdd(product, selectedSize);
                 onClose();
               }}
             >
@@ -340,20 +368,23 @@ function CartDrawer({ open, items, shippingInfo, onClose, onQuantityChange, onCh
         <>
           <div className="cart-lines">
             {items.map((item) => (
-              <article className="cart-line" key={`${item.id}-${item.size}-${item.color}`}>
+              <article className="cart-line" key={`${item.id}-${item.size}`}>
                 <img src={item.image} alt="" />
                 <div className="cart-line-info">
                   <p>{item.category}</p>
                   <h3>{item.name}</h3>
-                  <p className="cart-line-size">Talle: {item.size} · Color: {item.color}</p>
+                  <p className="cart-line-size">
+                    Talle: {item.size}
+                    {getProductColorValues(item).map((color) => ` · Color: ${color}`)}
+                  </p>
                   <strong>{formatPrice(item.price)}</strong>
-                  <div className="quantity-control" aria-label={`Cantidad de ${item.name}, talle ${item.size}, color ${item.color}`}>
-                    <button type="button" onClick={() => onQuantityChange(item.id, item.size, item.color, -1)} aria-label={`Quitar una unidad de ${item.name}, talle ${item.size}, color ${item.color}`}>−</button>
+                  <div className="quantity-control" aria-label={`Cantidad de ${item.name}, talle ${item.size}`}>
+                    <button type="button" onClick={() => onQuantityChange(item.id, item.size, -1)} aria-label={`Quitar una unidad de ${item.name}, talle ${item.size}`}>−</button>
                     <span>{item.quantity}</span>
-                    <button type="button" onClick={() => onQuantityChange(item.id, item.size, item.color, 1)} aria-label={`Agregar una unidad de ${item.name}, talle ${item.size}, color ${item.color}`}>+</button>
+                    <button type="button" onClick={() => onQuantityChange(item.id, item.size, 1)} aria-label={`Agregar una unidad de ${item.name}, talle ${item.size}`}>+</button>
                   </div>
                 </div>
-                <button className="remove-item" type="button" onClick={() => onQuantityChange(item.id, item.size, item.color, -item.quantity)} aria-label={`Eliminar ${item.name}, talle ${item.size}, color ${item.color}`}>×</button>
+                <button className="remove-item" type="button" onClick={() => onQuantityChange(item.id, item.size, -item.quantity)} aria-label={`Eliminar ${item.name}, talle ${item.size}`}>×</button>
               </article>
             ))}
           </div>
@@ -433,7 +464,7 @@ function ShippingDialog({ open, initialValues, shipment, subtotal, onClose, onQu
     setQuoteError("");
     setQuoteResult(undefined);
     try {
-      const response = await fetch("/api/envio/cotizar", {
+      const response = await fetch(`${API_BASE_URL}/envio/cotizar`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ postalCode: values.postalCode, ...shipment })
@@ -445,20 +476,20 @@ function ShippingDialog({ open, initialValues, shipment, subtotal, onClose, onQu
           data = JSON.parse(responseText);
         } catch {
           if (response.status === 404) {
-            throw new Error("No se encontró /api/envio/cotizar. Reiniciá Vite para cargar el proxy del backend.");
+            throw new Error("No se encontró la ruta de cotización. Revisá la dirección del Worker.");
           }
           if (response.status >= 502) {
-            throw new Error("No se pudo conectar al backend. Verificá que esté iniciado en el puerto 3001.");
+            throw new Error("No se pudo conectar al servicio de envíos.");
           }
           throw new Error(`El servidor respondió con HTTP ${response.status} y un formato que no es JSON.`);
         }
       }
       if (!response.ok) {
         if (response.status === 404) {
-          throw new Error("No se encontró /api/envio/cotizar. Reiniciá Vite para cargar el proxy del backend.");
+          throw new Error("No se encontró la ruta de cotización. Revisá la dirección del Worker.");
         }
         if (response.status >= 502 && data === undefined) {
-          throw new Error("No se pudo conectar al backend. Verificá que esté iniciado en el puerto 3001.");
+          throw new Error("No se pudo conectar al servicio de envíos.");
         }
         throw new Error(data?.message || `No se pudo cotizar el envío (${response.status}).`);
       }
@@ -469,7 +500,7 @@ function ShippingDialog({ open, initialValues, shipment, subtotal, onClose, onQu
       onQuote(values);
     } catch (error) {
       setQuoteError(error instanceof TypeError
-        ? "No se pudo conectar al servidor. Verificá el backend en el puerto 3001 y reiniciá Vite."
+        ? "No se pudo conectar al servicio de envíos. Revisá la dirección del Worker."
         : error instanceof Error ? error.message : "No se pudo cotizar el envío.");
     } finally {
       setIsQuoting(false);
@@ -579,7 +610,7 @@ function ShippingDialog({ open, initialValues, shipment, subtotal, onClose, onQu
         )}
         {quoteResult !== undefined && quoteResult?.mode !== "demo" && (
           <details className="shipping-quote-result" open>
-            <summary>Respuesta de /api/envio/cotizar</summary>
+            <summary>Respuesta del servicio de envíos</summary>
             <pre>{JSON.stringify(quoteResult, null, 2)}</pre>
           </details>
         )}
@@ -589,9 +620,15 @@ function ShippingDialog({ open, initialValues, shipment, subtotal, onClose, onQu
 }
 
 function App() {
+  const [products, setProducts] = useState([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState("");
   const [activeCategory, setActiveCategory] = useState("Todo");
+  const [activeColor, setActiveColor] = useState("Todos");
+  const [activeCollection, setActiveCollection] = useState("Todas");
   const [search, setSearch] = useState("");
-  const [cart, setCart] = useState(loadCart);
+  const [visibleProductCount, setVisibleProductCount] = useState(PRODUCTS_PER_PAGE);
+  const [cart, setCart] = useState(() => loadCart(demoProducts));
   const [cartOpen, setCartOpen] = useState(false);
   const [shippingDialogOpen, setShippingDialogOpen] = useState(false);
   const [shippingInfo, setShippingInfo] = useState(null);
@@ -599,21 +636,94 @@ function App() {
   const [notice, setNotice] = useState("");
   const noticeTimer = useRef(null);
 
+  useEffect(() => {
+    let cancelled = false;
+    import("./firebase.js")
+      .then(({ fetchActiveProducts }) => fetchActiveProducts())
+      .then((databaseProducts) => {
+        if (cancelled || !Array.isArray(databaseProducts)) return;
+        const realProducts = databaseProducts
+          .filter((product) => product && Number.isInteger(Number(product.id)))
+          .map((databaseProduct) => {
+            const variants = Array.isArray(databaseProduct.variants) ? databaseProduct.variants : [];
+            const productColor = databaseProduct.color
+              ?? (Array.isArray(databaseProduct.colors) ? databaseProduct.colors[0] : "");
+            const availableSizes = sortSizeLabels(variants
+              .filter((variant) => Number(variant.stock) > 0)
+              .map((variant) => String(variant.size)));
+
+            return {
+              id: Number(databaseProduct.id),
+              name: String(databaseProduct.name || ""),
+              category: String(databaseProduct.category || "Sin categoría"),
+              collections: (Array.isArray(databaseProduct.collection)
+                ? databaseProduct.collection
+                : String(databaseProduct.collection || "").split(","))
+                .map((collection) => String(collection).trim())
+                .filter(Boolean),
+              price: Number(databaseProduct.price) || 0,
+              oldPrice: databaseProduct.oldPrice ? Number(databaseProduct.oldPrice) : null,
+              description: String(databaseProduct.description || ""),
+              longDescription: String(databaseProduct.longDescription || databaseProduct.description || ""),
+              material: String(databaseProduct.material || ""),
+              fit: String(databaseProduct.fit || ""),
+              sizes: availableSizes.length ? availableSizes.join(", ") : "Sin stock",
+              variants,
+              care: String(databaseProduct.care || ""),
+              badge: String(databaseProduct.badge || ""),
+              image: databaseProduct.image ? String(databaseProduct.image) : null,
+              gallery: Array.isArray(databaseProduct.gallery) ? databaseProduct.gallery : [],
+              color: String(productColor || "").trim(),
+              weight: Number(databaseProduct.weightG) || 300,
+              height: Number(databaseProduct.heightCm) || 5,
+              width: Number(databaseProduct.widthCm) || 15,
+              length: Number(databaseProduct.lengthCm) || 20
+            };
+          });
+        setProducts(realProducts);
+      })
+      .catch((error) => {
+        console.error("No se pudo cargar el catálogo de Firestore.", error);
+        if (!cancelled) setCatalogError("No pudimos cargar el catálogo. Probá de nuevo más tarde.");
+      })
+      .finally(() => {
+        if (!cancelled) setCatalogLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const colorOptions = useMemo(() => [...new Set(products.flatMap(getProductColorValues))]
+    .sort((left, right) => left.localeCompare(right, "es", { sensitivity: "base" })), [products]);
+  const collectionOptions = useMemo(() => [...new Set(products.flatMap(getProductCollectionValues))]
+    .sort((left, right) => left.localeCompare(right, "es", { sensitivity: "base" })), [products]);
+  const categories = useMemo(() => [
+    "Todo",
+    ...new Set(products
+      .map((product) => String(product.category || "").trim())
+      .filter((category) => category && category !== "Todo" && category !== "Sale")),
+    "Sale"
+  ], [products]);
+
   const visibleProducts = useMemo(() => {
     const term = search.trim().toLocaleLowerCase("es");
     return products.filter((product) => {
       const matchesCategory = activeCategory === "Todo"
         || (activeCategory === "Sale"
           ? Boolean(product.oldPrice)
-          : activeCategory === "Corpiños & bombachas"
-            ? ["Corpiños", "Bombachas"].includes(product.category)
-            : product.category === activeCategory);
-      const matchesSearch = `${product.name} ${product.category} ${product.description}`
+          : product.category === activeCategory);
+      const matchesColor = activeColor === "Todos"
+        || getProductColorValues(product).some((color) => color.toLocaleLowerCase("es") === activeColor.toLocaleLowerCase("es"));
+      const matchesCollection = activeCollection === "Todas"
+        || getProductCollectionValues(product).some((collection) =>
+          collection.toLocaleLowerCase("es") === activeCollection.toLocaleLowerCase("es"));
+      const matchesSearch = `${product.name} ${product.category} ${product.description} ${getProductCollectionValues(product).join(" ")}`
         .toLocaleLowerCase("es")
         .includes(term);
-      return matchesCategory && matchesSearch;
+      return matchesCategory && matchesColor && matchesCollection && matchesSearch;
     });
-  }, [activeCategory, search]);
+  }, [products, activeCategory, activeColor, activeCollection, search]);
 
   const itemCount = cart.reduce((total, item) => total + item.quantity, 0);
   const subtotal = cart.reduce((total, item) => total + item.price * item.quantity, 0);
@@ -634,7 +744,7 @@ function App() {
 
   useEffect(() => {
     try {
-      const entries = cart.map(({ id, size, color, quantity }) => ({ id, size, color, quantity }));
+      const entries = cart.map(({ id, size, quantity }) => ({ id, size, quantity }));
       window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(entries));
     } catch (error) {
       console.error("No se pudo guardar el carrito en este navegador.", error);
@@ -642,24 +752,22 @@ function App() {
     }
   }, [cart]);
 
-  const addToCart = (product, size, color) => {
+  const addToCart = (product, size) => {
     setCart((current) => {
-      const existing = current.find((item) => item.id === product.id
-        && item.size === size
-        && item.color === color);
+      const existing = current.find((item) => item.id === product.id && item.size === size);
       if (existing) {
-        return current.map((item) => item.id === product.id && item.size === size && item.color === color
+        return current.map((item) => item.id === product.id && item.size === size
           ? { ...item, quantity: item.quantity + 1 }
           : item);
       }
-      return [...current, { ...product, size, color, quantity: 1 }];
+      return [...current, { ...product, size, quantity: 1 }];
     });
-    showNotice(`${product.name}, talle ${size} y color ${color}, se agregó a tu bolsa`);
+    showNotice(`${product.name}, talle ${size}, se agregó a tu bolsa`);
   };
 
-  const changeQuantity = (productId, size, color, amount) => {
+  const changeQuantity = (productId, size, amount) => {
     setCart((current) => current
-      .map((item) => item.id === productId && item.size === size && item.color === color
+      .map((item) => item.id === productId && item.size === size
         ? { ...item, quantity: item.quantity + amount }
         : item)
       .filter((item) => item.quantity > 0));
@@ -695,7 +803,10 @@ function App() {
                 type="search"
                 placeholder="¿Qué estás buscando?"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setVisibleProductCount(PRODUCTS_PER_PAGE);
+                }}
               />
             </label>
           </div>
@@ -707,24 +818,84 @@ function App() {
                   key={category}
                   type="button"
                   aria-pressed={activeCategory === category}
-                  onClick={() => setActiveCategory(category)}
+                  onClick={() => {
+                    setActiveCategory(category);
+                    setVisibleProductCount(PRODUCTS_PER_PAGE);
+                  }}
                 >
                   {category}
                 </button>
               ))}
             </div>
-            <p>{visibleProducts.length} piezas</p>
+            <p>
+              Mostrando {Math.min(visibleProductCount, visibleProducts.length)} de {visibleProducts.length} piezas
+            </p>
           </div>
-          {visibleProducts.length > 0 ? (
-            <div className="product-grid">
-              {visibleProducts.map((product) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  onOpen={setActiveProduct}
-                />
+          <div className="color-filter-row" role="group" aria-label="Filtrar por color">
+            <span className="color-filter-label">Color</span>
+            <div className="category-filters">
+              {["Todos", ...colorOptions].map((color) => (
+                <button
+                  className={activeColor === color ? "filter-chip is-active" : "filter-chip"}
+                  key={color}
+                  type="button"
+                  aria-pressed={activeColor === color}
+                  onClick={() => {
+                    setActiveColor(color);
+                    setVisibleProductCount(PRODUCTS_PER_PAGE);
+                  }}
+                >
+                  {color}
+                </button>
               ))}
             </div>
+          </div>
+          {collectionOptions.length > 0 && (
+            <div className="collection-filter-row" role="group" aria-label="Filtrar por colección">
+              <span className="color-filter-label">Colección</span>
+              <div className="category-filters">
+                {["Todas", ...collectionOptions].map((collection) => (
+                  <button
+                    className={activeCollection === collection ? "filter-chip is-active" : "filter-chip"}
+                    key={collection}
+                    type="button"
+                    aria-pressed={activeCollection === collection}
+                    onClick={() => {
+                      setActiveCollection(collection);
+                      setVisibleProductCount(PRODUCTS_PER_PAGE);
+                    }}
+                  >
+                    {collection}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {catalogLoading ? (
+            <p className="no-results">Cargando productos...</p>
+          ) : catalogError ? (
+            <p className="no-results">{catalogError}</p>
+          ) : visibleProducts.length > 0 ? (
+            <>
+              <div className="product-grid">
+                {visibleProducts.slice(0, visibleProductCount).map((product) => (
+                  <ProductCard
+                    key={product.id}
+                    product={product}
+                    onOpen={setActiveProduct}
+                  />
+                ))}
+              </div>
+              {visibleProductCount < visibleProducts.length && (
+                <button
+                  className="show-more-products"
+                  type="button"
+                  onClick={() => setVisibleProductCount((count) => count + PRODUCTS_PER_PAGE)}
+                >
+                  Mostrar más piezas
+                </button>
+              )}
+            </>
           ) : (
             <p className="no-results">No encontramos esa pieza. Probá con otra búsqueda.</p>
           )}
@@ -810,7 +981,7 @@ function App() {
           <div className="terms-list">
             <details>
               <summary>¿Cómo hago un pedido? <span>+</span></summary>
-              <p>Elegí un producto, talle y color, agregalo a tu bolsa y completá los datos de envío. La tienda todavía no procesa pagos ni confirma compras.</p>
+              <p>Elegí un producto y su talle, agregalo a tu bolsa y completá los datos de envío. La tienda todavía no procesa pagos ni confirma compras.</p>
             </details>
             <details>
               <summary>¿Cuánto cuesta el envío y cuándo llega? <span>+</span></summary>
@@ -818,7 +989,7 @@ function App() {
             </details>
             <details>
               <summary>¿Qué talles y colores hay? <span>+</span></summary>
-              <p>La tienda muestra talles S, M, L y XL, y colores rojo, blanco y negro. La disponibilidad real se confirma antes de coordinar la compra.</p>
+              <p>Los talles y colores disponibles aparecen en cada producto. La disponibilidad real se confirma antes de coordinar la compra.</p>
             </details>
             <details>
               <summary>¿Qué medios de pago aceptan? <span>+</span></summary>

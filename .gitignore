@@ -1,3 +1,15 @@
 node_modules
 dist
 .env
+.env.local
+*xlsx
+backend/.env
+backend/.env.*
+!backend/.env.example
+worker/.dev.vars
+worker/.dev.vars.*
+!worker/.dev.vars.example
+.firebase
+firebase-debug.log
+*-firebase-adminsdk-*.json
+*.service-account.json

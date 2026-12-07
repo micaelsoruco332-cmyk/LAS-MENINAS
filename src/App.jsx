@@ -1,12 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { products as demoProducts } from "./data/products.js";
 
-const API_BASE_URL = (import.meta.env.VITE_API_URL || "/api").replace(/\/+$/, "");
 const PRODUCTS_PER_PAGE = 8;
+const WHATSAPP_PHONE = "5493884131698";
 const sizes = ["S", "M", "L", "XL"];
-const demoShippingRates = [
-  { id: "home", name: "Entrega a domicilio", price: 5000 },
-  { id: "branch", name: "Retiro en sucursal", price: 3500 }
+const colorFilters = [
+  { value: "rojo", label: "Rojo", swatch: "#a92f42", keywords: ["rojo", "roja", "red", "malbec", "vino", "borgona", "burgundy"] },
+  { value: "blanco", label: "Blanco", swatch: "#fffdf8", keywords: ["blanco", "blanca", "white", "ivory", "marfil", "perla"] },
+  { value: "negro", label: "Negro", swatch: "#292725", keywords: ["negro", "negra", "black"] },
+  { value: "gris", label: "Gris", swatch: "#929292", keywords: ["gris", "gray", "grey", "plata", "silver"] },
+  { value: "verde", label: "Verde", swatch: "#527a50", keywords: ["verde", "green", "menta", "penta", "oliva"] },
+  { value: "azul", label: "Azul", swatch: "#4e76a5", keywords: ["azul", "blue", "cielo"] },
+  { value: "violeta", label: "Violeta", swatch: "#80629c", keywords: ["violeta", "purple", "purpura", "lavanda", "lila"] },
+  { value: "rosa", label: "Rosa", swatch: "#df7c9f", keywords: ["rosa", "pink", "fucsia", "magenta", "fresia", "petunia", "destello"] },
+  { value: "beige", label: "Beige", swatch: "#c5a77f", keywords: ["beige", "nude", "almendra", "natural"] },
+  { value: "naranja", label: "Naranja", swatch: "#d78348", keywords: ["naranja", "orange", "sunset", "coral"] },
+  { value: "animal-print", label: "Animal print", swatch: "#b69069", keywords: ["animal", "print", "leopardo", "cebra", "tigre"] }
 ];
 const CART_STORAGE_KEY = "las-meninas-cart";
 const formatPrice = (amount) =>
@@ -15,6 +24,47 @@ const formatPrice = (amount) =>
     currency: "ARS",
     maximumFractionDigits: 0
   }).format(amount);
+
+function createWhatsAppOrderUrl(items, orderInfo) {
+  const productLines = items.map((item) => {
+    const color = getProductColorValues(item).join(", ");
+    const options = [`talle ${item.size}`, color && `color ${color}`].filter(Boolean).join(" · ");
+    return `• ${item.name} (${options}) — ${item.quantity} x ${formatPrice(item.price)} = ${formatPrice(item.price * item.quantity)}`;
+  });
+  const shippingLines = orderInfo.deliveryType === "shipping"
+    ? [
+      "Envío: Sí, a domicilio.",
+      `Nombre: ${orderInfo.fullName}`,
+      `Teléfono/WhatsApp: ${orderInfo.phone}`,
+      orderInfo.email && `Email: ${orderInfo.email}`,
+      `Dirección: ${orderInfo.address}${orderInfo.apartment ? `, ${orderInfo.apartment}` : ""}`,
+      `Localidad: ${orderInfo.city}, ${orderInfo.province}`,
+      `País: ${orderInfo.country}`,
+      `Código postal argentino: ${orderInfo.postalCode}`,
+      orderInfo.instructions && `Referencias: ${orderInfo.instructions}`,
+      "El costo de envío me lo informarán una vez confirmado el pedido."
+    ].filter(Boolean)
+    : [
+      "Envío: No, coordino el retiro/entrega por WhatsApp.",
+      `Nombre: ${orderInfo.fullName}`,
+      `Teléfono/WhatsApp: ${orderInfo.phone}`,
+      orderInfo.email && `Email: ${orderInfo.email}`
+    ].filter(Boolean);
+  const message = [
+    "Hola, quiero realizar este pedido:",
+    "",
+    ...productLines,
+    "",
+    `Total de productos (sin envío): ${formatPrice(items.reduce((total, item) => total + item.price * item.quantity, 0))}`,
+    "Por favor, indíquenme por WhatsApp cómo realizar el pago.",
+    "",
+    ...shippingLines,
+    "",
+    "¿Me confirman disponibilidad y el total final? Gracias."
+  ].join("\n");
+
+  return `https://wa.me/${WHATSAPP_PHONE}?text=${encodeURIComponent(message)}`;
+}
 
 function sortSizeLabels(labels) {
   const alphaSizes = ["XS", "S", "M", "L", "XL", "XXL", "XXXL"];
@@ -51,10 +101,23 @@ function getProductSizeOptions(product) {
 }
 
 function getProductColorValues(product) {
-  const colorValue = product?.color
-    ?? (Array.isArray(product?.colors) ? product.colors[0] : "");
-  const color = String(colorValue ?? "").trim();
-  return color ? [color] : [];
+  const colorValues = [
+    product?.color,
+    ...(Array.isArray(product?.colors) ? product.colors : [])
+  ].map((color) => String(color ?? "").trim()).filter(Boolean);
+  return [...new Map(colorValues.map((color) => [color.toLocaleLowerCase("es"), color])).values()];
+}
+
+function getProductColorFilters(product) {
+  const searchText = [
+    ...getProductColorValues(product),
+    product?.name,
+    product?.image
+  ].filter(Boolean).join(" ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
+
+  return colorFilters
+    .filter(({ keywords }) => keywords.some((keyword) => searchText.includes(keyword)))
+    .map(({ value }) => value);
 }
 
 function getProductCollectionValues(product) {
@@ -97,7 +160,7 @@ function loadCart(catalog) {
   }
 }
 
-function Header({ itemCount, onOpenCart }) {
+function Header({ itemCount, cartPulseKey, onOpenCart }) {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const closeMenu = () => setMenuOpen(false);
@@ -126,7 +189,12 @@ function Header({ itemCount, onOpenCart }) {
       </nav>
       <button className="cart-trigger" type="button" onClick={onOpenCart} aria-label={`Abrir carrito, ${itemCount} productos`}>
         <span className="cart-trigger-label">Tu bolsa</span>
-        <span className="cart-count">{itemCount}</span>
+        <span
+          key={cartPulseKey}
+          className={`cart-count${cartPulseKey ? " is-pulsing" : ""}`}
+        >
+          {itemCount}
+        </span>
       </button>
     </header>
   );
@@ -164,17 +232,57 @@ function Hero() {
   );
 }
 
-function ProductCard({ product, onOpen }) {
+function ProductCard({ product, onOpen, revealOrder }) {
+  const [activePhoto, setActivePhoto] = useState(0);
+  const [isPreviewing, setIsPreviewing] = useState(false);
+  const photos = [...new Set([
+    product.image,
+    ...(Array.isArray(product.gallery) ? product.gallery : [])
+  ].filter((photo) =>
+    typeof photo === "string"
+    && photo.trim()
+    && !/(?:medida|talle|tabla)/i.test(photo)
+  ))];
+
+  useEffect(() => {
+    if (
+      !isPreviewing
+      || photos.length < 2
+      || window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) return undefined;
+
+    const intervalId = window.setInterval(() => {
+      setActivePhoto((currentPhoto) => (currentPhoto + 1) % photos.length);
+    }, 1200);
+
+    return () => window.clearInterval(intervalId);
+  }, [isPreviewing, photos.length]);
+
+  const stopPreview = () => {
+    setIsPreviewing(false);
+    setActivePhoto(0);
+  };
+
   return (
-    <article className="product-card">
+    <article className="product-card scroll-reveal" style={{ "--reveal-order": revealOrder }}>
       <div className="product-image-wrap">
         <button
           className="product-image-trigger"
           type="button"
           onClick={() => onOpen(product)}
-          aria-label={`Ver detalles de ${product.name}`}
+          onMouseEnter={() => setIsPreviewing(true)}
+          onMouseLeave={stopPreview}
+          onFocus={() => setIsPreviewing(true)}
+          onBlur={stopPreview}
+          aria-label={`Ver detalles de ${product.name}${photos.length > 1 ? `, foto ${activePhoto + 1} de ${photos.length}` : ""}`}
         >
-          <img className="product-image" src={product.image} alt="" loading="lazy" />
+          <img
+            key={photos[activePhoto] ?? product.image}
+            className={`product-image${isPreviewing ? " is-previewing" : ""}`}
+            src={photos[activePhoto] ?? product.image}
+            alt=""
+            loading="lazy"
+          />
           <span className="view-product-label">Ver detalles</span>
         </button>
         {product.badge && <span className={`product-badge${product.badge === "Sale" ? " badge-sale" : ""}`}>{product.badge}</span>}
@@ -198,7 +306,6 @@ function ProductCard({ product, onOpen }) {
           {getProductColorValues(product).map((color) => (
             <p className="product-color" key={color}>Color: {color}</p>
           ))}
-          <p className="product-description">{product.description}</p>
         </div>
         <div className="product-prices">
           {product.oldPrice && <del>{formatPrice(product.oldPrice)}</del>}
@@ -322,7 +429,7 @@ function ProductDetailDialog({ product, onAdd, onClose }) {
             >
               Agregar a tu bolsa <span aria-hidden="true">↗</span>
             </button>
-            <p className="detail-note">Peso y medidas de empaque orientativos de ejemplo; confirmalos antes de cotizar. Consultá disponibilidad de talles.</p>
+            <p className="detail-note">Peso y medidas de empaque orientativos; confirmalos al coordinar el envío por WhatsApp. Consultá disponibilidad de talles.</p>
           </div>
         </div>
       )}
@@ -393,7 +500,9 @@ function CartDrawer({ open, items, shippingInfo, onClose, onQuantityChange, onCh
             <p>Envío e impuestos se calculan al coordinar tu compra.</p>
             {shippingInfo && (
               <p className="shipping-summary">
-                Datos guardados para {shippingInfo.fullName} · {shippingInfo.city}, {shippingInfo.province}
+                {shippingInfo.deliveryType === "shipping"
+                  ? `Envío para ${shippingInfo.fullName} · ${shippingInfo.city}, ${shippingInfo.province}`
+                  : `Retiro/entrega a coordinar · ${shippingInfo.fullName}`}
               </p>
             )}
             <button className="button button-dark checkout-button" type="button" onClick={onCheckout}>
@@ -416,95 +525,37 @@ const emptyShippingInfo = {
   city: "",
   province: "",
   postalCode: "",
-  instructions: ""
+  instructions: "",
+  deliveryType: "",
+  country: "Argentina"
 };
 
-function ShippingDialog({ open, initialValues, shipment, subtotal, onClose, onQuote }) {
+function ShippingDialog({ open, initialValues, items, onClose, onSubmit }) {
   const dialogRef = useRef(null);
-  const formRef = useRef(null);
-  const [values, setValues] = useState(initialValues ?? emptyShippingInfo);
-  const [quoteResult, setQuoteResult] = useState(undefined);
-  const [quoteError, setQuoteError] = useState("");
-  const [isQuoting, setIsQuoting] = useState(false);
+  const [values, setValues] = useState({ ...emptyShippingInfo, ...initialValues });
+  const [whatsAppUrl, setWhatsAppUrl] = useState("");
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (open) {
-      setValues(initialValues ?? emptyShippingInfo);
-      if (dialog && !dialog.open) dialog.showModal();
+    if (open && dialog && !dialog.open) {
+      setValues({ ...emptyShippingInfo, ...initialValues });
+      setWhatsAppUrl("");
+      dialog.showModal();
     }
     if (!open && dialog?.open) dialog.close();
   }, [open, initialValues]);
 
-  useEffect(() => {
-    if (open) {
-      setQuoteResult(undefined);
-      setQuoteError("");
-      setIsQuoting(false);
-    }
-  }, [open]);
-
   const updateValue = (event) => {
     const { name, value } = event.currentTarget;
     setValues((current) => ({ ...current, [name]: value }));
-    setQuoteResult(undefined);
-    setQuoteError("");
+    setWhatsAppUrl("");
   };
 
-  const showDemoQuote = () => {
-    if (!formRef.current?.reportValidity()) return;
-    setQuoteError("");
-    setQuoteResult({ mode: "demo", rates: demoShippingRates });
-    onQuote(values);
-  };
-
-  const quoteShipping = async (event) => {
+  const prepareOrder = (event) => {
     event.preventDefault();
-    setIsQuoting(true);
-    setQuoteError("");
-    setQuoteResult(undefined);
-    try {
-      const response = await fetch(`${API_BASE_URL}/envio/cotizar`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ postalCode: values.postalCode, ...shipment })
-      });
-      const responseText = await response.text();
-      let data;
-      if (responseText.trim()) {
-        try {
-          data = JSON.parse(responseText);
-        } catch {
-          if (response.status === 404) {
-            throw new Error("No se encontró la ruta de cotización. Revisá la dirección del Worker.");
-          }
-          if (response.status >= 502) {
-            throw new Error("No se pudo conectar al servicio de envíos.");
-          }
-          throw new Error(`El servidor respondió con HTTP ${response.status} y un formato que no es JSON.`);
-        }
-      }
-      if (!response.ok) {
-        if (response.status === 404) {
-          throw new Error("No se encontró la ruta de cotización. Revisá la dirección del Worker.");
-        }
-        if (response.status >= 502 && data === undefined) {
-          throw new Error("No se pudo conectar al servicio de envíos.");
-        }
-        throw new Error(data?.message || `No se pudo cotizar el envío (${response.status}).`);
-      }
-      if (data === undefined) {
-        throw new Error("El backend respondió vacío. Revisá la respuesta de la API de Correo.");
-      }
-      setQuoteResult(data);
-      onQuote(values);
-    } catch (error) {
-      setQuoteError(error instanceof TypeError
-        ? "No se pudo conectar al servicio de envíos. Revisá la dirección del Worker."
-        : error instanceof Error ? error.message : "No se pudo cotizar el envío.");
-    } finally {
-      setIsQuoting(false);
-    }
+    const url = createWhatsAppOrderUrl(items, values);
+    setWhatsAppUrl(url);
+    onSubmit(values);
   };
 
   return (
@@ -520,99 +571,117 @@ function ShippingDialog({ open, initialValues, shipment, subtotal, onClose, onQu
       <div className="shipping-heading">
         <div>
           <p className="eyebrow">Último paso</p>
-          <h2 id="shipping-title">Datos de envío</h2>
+          <h2 id="shipping-title">Datos para tu pedido</h2>
         </div>
-        <button className="close-button" type="button" onClick={onClose} aria-label="Cerrar datos de envío">×</button>
+        <button className="close-button" type="button" onClick={onClose} aria-label="Cerrar datos del pedido">×</button>
       </div>
       <form
         className="shipping-form"
-        ref={formRef}
-        onSubmit={quoteShipping}
+        onSubmit={prepareOrder}
       >
-        <p className="shipping-intro">Completá tus datos para coordinar la entrega.</p>
-        <p className="shipment-estimate">
-          Paquete estimado: {shipment.weight} g · {shipment.length} × {shipment.width} × {shipment.height} cm.
-          Se suman pesos y alturas por cantidad; largo y ancho toman el máximo del carrito.
-        </p>
+        <p className="shipping-intro">Completá tus datos y elegí si necesitás envío. Por ahora solo hacemos envíos dentro de Argentina; el pedido se confirma por WhatsApp.</p>
+        <fieldset className="shipping-choice">
+          <legend>¿Necesitás envío?</legend>
+          <div className="shipping-choice-options">
+            <label>
+              <input
+                type="radio"
+                name="deliveryType"
+                value="shipping"
+                checked={values.deliveryType === "shipping"}
+                onChange={updateValue}
+                required
+              />
+              Sí, necesito envío
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="deliveryType"
+                value="pickup"
+                checked={values.deliveryType === "pickup"}
+                onChange={updateValue}
+                required
+              />
+              No, coordino por WhatsApp
+            </label>
+          </div>
+        </fieldset>
         <div className="shipping-fields">
           <label className="shipping-field shipping-field-wide">
             Nombre y apellido
             <input name="fullName" autoComplete="name" value={values.fullName} onChange={updateValue} required />
           </label>
           <label className="shipping-field">
-            Correo electrónico
-            <input name="email" type="email" autoComplete="email" value={values.email} onChange={updateValue} required />
+            Correo electrónico (opcional)
+            <input name="email" type="email" autoComplete="email" value={values.email} onChange={updateValue} />
           </label>
           <label className="shipping-field">
-            Teléfono o WhatsApp
+            Tu teléfono o WhatsApp
             <input name="phone" type="tel" autoComplete="tel" value={values.phone} onChange={updateValue} required />
           </label>
-          <label className="shipping-field shipping-field-wide">
-            Calle y número
-            <input name="address" autoComplete="street-address" value={values.address} onChange={updateValue} required />
-          </label>
-          <label className="shipping-field">
-            Piso o departamento (opcional)
-            <input name="apartment" autoComplete="address-line2" value={values.apartment} onChange={updateValue} />
-          </label>
-          <label className="shipping-field">
-            Código postal
-            <input
-              name="postalCode"
-              autoComplete="postal-code"
-              inputMode="numeric"
-              pattern="[0-9]{4}"
-              maxLength={4}
-              title="Ingresá un código postal de 4 dígitos."
-              value={values.postalCode}
-              onChange={updateValue}
-              required
-            />
-          </label>
-          <label className="shipping-field">
-            Ciudad o localidad
-            <input name="city" autoComplete="address-level2" value={values.city} onChange={updateValue} required />
-          </label>
-          <label className="shipping-field">
-            Provincia
-            <input name="province" autoComplete="address-level1" value={values.province} onChange={updateValue} required />
-          </label>
-          <label className="shipping-field shipping-field-wide">
-            Referencias para la entrega (opcional)
-            <textarea name="instructions" value={values.instructions} onChange={updateValue} rows="2" />
-          </label>
+          {values.deliveryType === "shipping" && (
+            <>
+              <label className="shipping-field shipping-field-wide">
+                Calle y número
+                <input name="address" autoComplete="street-address" value={values.address} onChange={updateValue} required />
+              </label>
+              <label className="shipping-field">
+                Piso o departamento (opcional)
+                <input name="apartment" autoComplete="address-line2" value={values.apartment} onChange={updateValue} />
+              </label>
+              <label className="shipping-field">
+                País de envío
+                <input name="country" value="Argentina" readOnly />
+              </label>
+              <label className="shipping-field">
+                Código postal argentino
+                <input
+                  name="postalCode"
+                  autoComplete="postal-code"
+                  inputMode="numeric"
+                  pattern="[0-9]{4}"
+                  maxLength={4}
+                  title="Ingresá un código postal argentino de 4 dígitos."
+                  value={values.postalCode}
+                  onChange={updateValue}
+                  required
+                />
+              </label>
+              <label className="shipping-field">
+                Ciudad o localidad
+                <input name="city" autoComplete="address-level2" value={values.city} onChange={updateValue} required />
+              </label>
+              <label className="shipping-field">
+                Provincia
+                <input name="province" autoComplete="address-level1" value={values.province} onChange={updateValue} required />
+              </label>
+              <label className="shipping-field shipping-field-wide">
+                Referencias para la entrega (opcional)
+                <textarea name="instructions" value={values.instructions} onChange={updateValue} rows="2" />
+              </label>
+            </>
+          )}
         </div>
-        <p className="shipping-disclaimer">Guardar estos datos no confirma el pedido ni realiza un pago.</p>
+        <p className="shipping-disclaimer">
+          El precio del envío se informa una vez confirmado el pedido. El pago se coordina por WhatsApp.
+        </p>
         <div className="shipping-actions">
           <button className="text-link" type="button" onClick={onClose}>
-            {quoteResult !== undefined ? "Volver al carrito" : "Cancelar"}
+            Cancelar
           </button>
-          <button className="button button-demo" type="button" onClick={showDemoQuote}>
-            Ver tarifas de prueba
-          </button>
-          <button className="button button-dark" type="submit" disabled={isQuoting}>
-            {isQuoting ? "Cotizando..." : "Cotizar envío"}
+          <button className="button button-dark" type="submit">
+            Preparar pedido
           </button>
         </div>
-        {quoteError && <p className="shipping-quote-error" role="alert">{quoteError}</p>}
-        {quoteResult?.mode === "demo" && (
-          <section className="shipping-demo-result" aria-live="polite">
-            <p className="shipping-demo-warning">Valores de prueba; no son tarifas reales de Correo Argentino.</p>
-            {quoteResult.rates.map((rate) => (
-              <article className="shipping-demo-rate" key={rate.id}>
-                <h3>{rate.name}</h3>
-                <p>Envío de prueba <strong>{formatPrice(rate.price)}</strong></p>
-                <p>Total estimado <strong>{formatPrice(subtotal + rate.price)}</strong></p>
-              </article>
-            ))}
-            <p className="shipping-demo-subtotal">Subtotal de productos: {formatPrice(subtotal)}</p>
+        {whatsAppUrl && (
+          <section className="whatsapp-order-ready" aria-live="polite">
+            <p>Tu pedido está listo. Se abrirá WhatsApp con el carrito, el subtotal y los datos que completaste.</p>
+            <a className="button button-dark whatsapp-order-link" href={whatsAppUrl} target="_blank" rel="noopener noreferrer">
+              Abrir WhatsApp y enviar pedido <span aria-hidden="true">↗</span>
+            </a>
+            <p className="whatsapp-order-note">En WhatsApp revisá el mensaje y tocá “Enviar” para completar el pedido.</p>
           </section>
-        )}
-        {quoteResult !== undefined && quoteResult?.mode !== "demo" && (
-          <details className="shipping-quote-result" open>
-            <summary>Respuesta del servicio de envíos</summary>
-            <pre>{JSON.stringify(quoteResult, null, 2)}</pre>
-          </details>
         )}
       </form>
     </dialog>
@@ -625,10 +694,12 @@ function App() {
   const [catalogError, setCatalogError] = useState("");
   const [activeCategory, setActiveCategory] = useState("Todo");
   const [activeColor, setActiveColor] = useState("Todos");
+  const [areColorOptionsOpen, setAreColorOptionsOpen] = useState(false);
   const [activeCollection, setActiveCollection] = useState("Todas");
   const [search, setSearch] = useState("");
   const [visibleProductCount, setVisibleProductCount] = useState(PRODUCTS_PER_PAGE);
   const [cart, setCart] = useState(() => loadCart(demoProducts));
+  const [cartPulseKey, setCartPulseKey] = useState(0);
   const [cartOpen, setCartOpen] = useState(false);
   const [shippingDialogOpen, setShippingDialogOpen] = useState(false);
   const [shippingInfo, setShippingInfo] = useState(null);
@@ -674,6 +745,7 @@ function App() {
               image: databaseProduct.image ? String(databaseProduct.image) : null,
               gallery: Array.isArray(databaseProduct.gallery) ? databaseProduct.gallery : [],
               color: String(productColor || "").trim(),
+              colors: Array.isArray(databaseProduct.colors) ? databaseProduct.colors : [],
               weight: Number(databaseProduct.weightG) || 300,
               height: Number(databaseProduct.heightCm) || 5,
               width: Number(databaseProduct.widthCm) || 15,
@@ -696,8 +768,6 @@ function App() {
 
   const colorOptions = useMemo(() => [...new Set(products.flatMap(getProductColorValues))]
     .sort((left, right) => left.localeCompare(right, "es", { sensitivity: "base" })), [products]);
-  const collectionOptions = useMemo(() => [...new Set(products.flatMap(getProductCollectionValues))]
-    .sort((left, right) => left.localeCompare(right, "es", { sensitivity: "base" })), [products]);
   const categories = useMemo(() => [
     "Todo",
     ...new Set(products
@@ -706,33 +776,52 @@ function App() {
     "Sale"
   ], [products]);
 
+  const categoryProducts = useMemo(() => products.filter((product) =>
+    activeCategory === "Todo"
+    || (activeCategory === "Sale"
+      ? Boolean(product.oldPrice)
+      : product.category === activeCategory)
+  ), [products, activeCategory]);
+  const availableColorFilters = useMemo(() => new Set(categoryProducts.flatMap(getProductColorFilters)), [categoryProducts]);
+  const collectionOptions = useMemo(() => [...new Set(categoryProducts.flatMap(getProductCollectionValues))]
+    .sort((left, right) => left.localeCompare(right, "es", { sensitivity: "base" })), [categoryProducts]);
+
   const visibleProducts = useMemo(() => {
     const term = search.trim().toLocaleLowerCase("es");
-    return products.filter((product) => {
-      const matchesCategory = activeCategory === "Todo"
-        || (activeCategory === "Sale"
-          ? Boolean(product.oldPrice)
-          : product.category === activeCategory);
+    return categoryProducts.filter((product) => {
       const matchesColor = activeColor === "Todos"
-        || getProductColorValues(product).some((color) => color.toLocaleLowerCase("es") === activeColor.toLocaleLowerCase("es"));
+        || getProductColorFilters(product).includes(activeColor);
       const matchesCollection = activeCollection === "Todas"
         || getProductCollectionValues(product).some((collection) =>
           collection.toLocaleLowerCase("es") === activeCollection.toLocaleLowerCase("es"));
       const matchesSearch = `${product.name} ${product.category} ${product.description} ${getProductCollectionValues(product).join(" ")}`
         .toLocaleLowerCase("es")
         .includes(term);
-      return matchesCategory && matchesColor && matchesCollection && matchesSearch;
+      return matchesColor && matchesCollection && matchesSearch;
     });
-  }, [products, activeCategory, activeColor, activeCollection, search]);
+  }, [categoryProducts, activeColor, activeCollection, search]);
+
+  useEffect(() => {
+    const revealElements = document.querySelectorAll(".scroll-reveal:not(.is-visible)");
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
+    if (!("IntersectionObserver" in window)) {
+      revealElements.forEach((element) => element.classList.add("is-visible"));
+      return undefined;
+    }
+
+    const observer = new IntersectionObserver((entries, currentObserver) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add("is-visible");
+        currentObserver.unobserve(entry.target);
+      });
+    }, { threshold: 0.12, rootMargin: "0px 0px -24px 0px" });
+
+    revealElements.forEach((element) => observer.observe(element));
+    return () => observer.disconnect();
+  }, [catalogLoading, visibleProducts, visibleProductCount]);
 
   const itemCount = cart.reduce((total, item) => total + item.quantity, 0);
-  const subtotal = cart.reduce((total, item) => total + item.price * item.quantity, 0);
-  const shipment = useMemo(() => cart.reduce((packageSize, item) => ({
-    weight: packageSize.weight + item.weight * item.quantity,
-    height: packageSize.height + item.height * item.quantity,
-    width: Math.max(packageSize.width, item.width),
-    length: Math.max(packageSize.length, item.length)
-  }), { weight: 0, height: 0, width: 0, length: 0 }), [cart]);
 
   useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
 
@@ -753,6 +842,7 @@ function App() {
   }, [cart]);
 
   const addToCart = (product, size) => {
+    setCartPulseKey((currentKey) => currentKey + 1);
     setCart((current) => {
       const existing = current.find((item) => item.id === product.id && item.size === size);
       if (existing) {
@@ -780,17 +870,21 @@ function App() {
         <span className="announcement-separator">✳</span>
         <span>HECHO EN JUJUY</span>
       </div>
-      <Header itemCount={itemCount} onOpenCart={() => setCartOpen(true)} />
+      <Header
+        itemCount={itemCount}
+        cartPulseKey={cartPulseKey}
+        onOpenCart={() => setCartOpen(true)}
+      />
       <main>
         <Hero />
 
-        <section className="benefits" aria-label="Beneficios de compra">
+        <section className="benefits scroll-reveal" aria-label="Beneficios de compra">
           <p><span>✳</span> Precios en ARS</p>
           <p><span>✳</span> Desde Jujuy</p>
           <p><span>✳</span> Lencería para todos los días</p>
         </section>
 
-        <section className="collection section-shell" id="productos">
+        <section className="collection section-shell scroll-reveal" id="productos">
           <div className="section-title-row">
             <div>
               <p className="eyebrow">Suave con vos</p>
@@ -820,6 +914,8 @@ function App() {
                   aria-pressed={activeCategory === category}
                   onClick={() => {
                     setActiveCategory(category);
+                    setActiveColor("Todos");
+                    setActiveCollection("Todas");
                     setVisibleProductCount(PRODUCTS_PER_PAGE);
                   }}
                 >
@@ -833,21 +929,58 @@ function App() {
           </div>
           <div className="color-filter-row" role="group" aria-label="Filtrar por color">
             <span className="color-filter-label">Color</span>
-            <div className="category-filters">
-              {["Todos", ...colorOptions].map((color) => (
-                <button
-                  className={activeColor === color ? "filter-chip is-active" : "filter-chip"}
-                  key={color}
-                  type="button"
-                  aria-pressed={activeColor === color}
-                  onClick={() => {
-                    setActiveColor(color);
-                    setVisibleProductCount(PRODUCTS_PER_PAGE);
-                  }}
-                >
-                  {color}
-                </button>
-              ))}
+            <div className="color-filter-controls">
+              <div className="color-filter-actions">
+                  <button
+                    className={`color-filter-all${activeColor === "Todos" ? " is-active" : ""}`}
+                    type="button"
+                    title="Mostrar todos los colores"
+                    aria-label="Mostrar todos los colores"
+                    aria-pressed={activeColor === "Todos"}
+                    onClick={() => {
+                      setActiveColor("Todos");
+                      setVisibleProductCount(PRODUCTS_PER_PAGE);
+                    }}
+                  >
+                    <span className="color-swatch-dot color-swatch-all" aria-hidden="true" />
+                    <span>Todos los colores</span>
+                  </button>
+                  <button
+                    className="color-filter-toggle"
+                    type="button"
+                    aria-expanded={areColorOptionsOpen}
+                    onClick={() => setAreColorOptionsOpen((open) => !open)}
+                  >
+                    <span>{areColorOptionsOpen ? "Ver menos colores" : "Ver más colores"}</span>
+                    <span className="color-filter-chevron" aria-hidden="true">⌄</span>
+                  </button>
+              </div>
+              {areColorOptionsOpen && (
+                  <div className="color-swatch-list" role="group" aria-label="Elegir color">
+                    {colorFilters.map((color) => (
+                      <button
+                        className={`color-filter-option${activeColor === color.value ? " is-active" : ""}`}
+                        key={color.value}
+                        type="button"
+                        title={color.label}
+                        aria-label={`Filtrar por color ${color.label}${availableColorFilters.has(color.value) ? "" : ", sin productos disponibles"}`}
+                        aria-pressed={activeColor === color.value}
+                        disabled={!availableColorFilters.has(color.value)}
+                        onClick={() => {
+                          setActiveColor(color.value);
+                          setVisibleProductCount(PRODUCTS_PER_PAGE);
+                        }}
+                      >
+                        <span
+                          className={`color-swatch-dot${color.value === "animal-print" ? " color-swatch-animal" : ""}`}
+                          style={{ "--swatch-color": color.swatch }}
+                          aria-hidden="true"
+                        />
+                        <span>{color.label}</span>
+                      </button>
+                    ))}
+                  </div>
+              )}
             </div>
           </div>
           {collectionOptions.length > 0 && (
@@ -878,11 +1011,12 @@ function App() {
           ) : visibleProducts.length > 0 ? (
             <>
               <div className="product-grid">
-                {visibleProducts.slice(0, visibleProductCount).map((product) => (
+                {visibleProducts.slice(0, visibleProductCount).map((product, index) => (
                   <ProductCard
                     key={product.id}
                     product={product}
                     onOpen={setActiveProduct}
+                    revealOrder={index % PRODUCTS_PER_PAGE}
                   />
                 ))}
               </div>
@@ -901,7 +1035,7 @@ function App() {
           )}
         </section>
 
-        <section className="sale-section" id="ventas">
+        <section className="sale-section scroll-reveal" id="ventas">
           <div className="sale-image">
             <img
               src="https://images.unsplash.com/photo-1599836641623-a596a2c44abc?auto=format&fit=crop&w=1200&q=85"
@@ -924,7 +1058,7 @@ function App() {
           </div>
         </section>
 
-        <section className="about-section" id="nosotros">
+        <section className="about-section scroll-reveal" id="nosotros">
           <div className="about-mark" aria-hidden="true">LM</div>
           <div className="about-copy">
             <p className="eyebrow">Un poco de nosotras</p>
@@ -934,7 +1068,7 @@ function App() {
           </div>
         </section>
 
-        <section className="origin-section" id="origen">
+        <section className="origin-section scroll-reveal" id="origen">
           <p className="eyebrow">Nuestro local</p>
           <h2>LAS MENINAS<br /><em>Jujuy.</em></h2>
           <p>Boutique de carteras y ropa interior. Visitános o escribinos para más información.</p>
@@ -972,7 +1106,7 @@ function App() {
           <span className="origin-flower" aria-hidden="true">✳</span>
         </section>
 
-        <section className="terms-section" id="preguntas-frecuentes">
+        <section className="terms-section scroll-reveal" id="preguntas-frecuentes">
           <div className="terms-intro">
             <p className="eyebrow">Te ayudamos a elegir</p>
             <h2>Preguntas frecuentes</h2>
@@ -981,11 +1115,11 @@ function App() {
           <div className="terms-list">
             <details>
               <summary>¿Cómo hago un pedido? <span>+</span></summary>
-              <p>Elegí un producto y su talle, agregalo a tu bolsa y completá los datos de envío. La tienda todavía no procesa pagos ni confirma compras.</p>
+              <p>Elegí tus productos y talles, completá si necesitás envío y prepará el pedido. Se abrirá WhatsApp para confirmar disponibilidad, envío y pago.</p>
             </details>
             <details>
               <summary>¿Cuánto cuesta el envío y cuándo llega? <span>+</span></summary>
-              <p>Los importes que se muestran ahora son de prueba. Consultá el costo y el plazo real por WhatsApp antes de coordinar tu compra.</p>
+              <p>El precio del envío se informa una vez confirmado el pedido. El costo no está incluido en el subtotal y el plazo se coordina por WhatsApp.</p>
             </details>
             <details>
               <summary>¿Qué talles y colores hay? <span>+</span></summary>
@@ -1029,10 +1163,9 @@ function App() {
       <ShippingDialog
         open={shippingDialogOpen}
         initialValues={shippingInfo}
-        shipment={shipment}
-        subtotal={subtotal}
+        items={cart}
         onClose={() => setShippingDialogOpen(false)}
-        onQuote={setShippingInfo}
+        onSubmit={setShippingInfo}
       />
       <ProductDetailDialog
         product={activeProduct}

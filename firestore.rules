@@ -1,9 +1,73 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'lasmeninasboutique01@gmail.com';
+    }
+
+    function isAnonymousShopper() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
     match /products/{productId} {
-      allow read: if resource.data.active == true;
-      allow write: if false;
+      function variantStockMayDecrease(index) {
+        return resource.data.variants.size() <= index
+          || validExistingVariantStockChange(index);
+      }
+
+      function validExistingVariantStockChange(index) {
+        let before = resource.data.variants[index];
+        let after = request.resource.data.variants[index];
+        return before.keys().hasAll(['size', 'stock'])
+          && before.keys().hasOnly(['size', 'stock'])
+          && after.keys().hasAll(['size', 'stock'])
+          && after.keys().hasOnly(['size', 'stock'])
+          && after.size == before.size
+          && after.stock is int
+          && before.stock is int
+          && after.stock >= 0
+          && after.stock <= before.stock
+          && before.stock - after.stock <= 20;
+      }
+
+      function stockDecreaseAt(index) {
+        return resource.data.variants.size() <= index
+          ? 0
+          : resource.data.variants[index].stock - request.resource.data.variants[index].stock;
+      }
+
+      function validInventoryUpdate() {
+        return resource.data.active == true
+          && request.resource.data.active == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['variants'])
+          && resource.data.variants is list
+          && request.resource.data.variants is list
+          && resource.data.variants.size() == request.resource.data.variants.size()
+          && resource.data.variants.size() <= 12
+          && request.resource.data.variants != resource.data.variants
+          && variantStockMayDecrease(0)
+          && variantStockMayDecrease(1)
+          && variantStockMayDecrease(2)
+          && variantStockMayDecrease(3)
+          && variantStockMayDecrease(4)
+          && variantStockMayDecrease(5)
+          && variantStockMayDecrease(6)
+          && variantStockMayDecrease(7)
+          && variantStockMayDecrease(8)
+          && variantStockMayDecrease(9)
+          && variantStockMayDecrease(10)
+          && variantStockMayDecrease(11)
+          && stockDecreaseAt(0) + stockDecreaseAt(1) + stockDecreaseAt(2)
+            + stockDecreaseAt(3) + stockDecreaseAt(4) + stockDecreaseAt(5)
+            + stockDecreaseAt(6) + stockDecreaseAt(7) + stockDecreaseAt(8)
+            + stockDecreaseAt(9) + stockDecreaseAt(10) + stockDecreaseAt(11) <= 20;
+      }
+
+      allow read: if isAdmin() || resource.data.active == true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (isAnonymousShopper() && validInventoryUpdate());
     }
 
     match /{document=**} {

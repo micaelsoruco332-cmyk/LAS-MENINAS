@@ -8,6 +8,7 @@
     "dev:backend": "wrangler dev --config worker/wrangler.jsonc",
     "worker:deploy": "wrangler deploy --config worker/wrangler.jsonc",
     "test:worker": "node --test worker/src/index.test.js",
+    "test:cart": "node --test src/cart.test.js",
     "build": "vite build",
     "preview": "vite preview"
   },

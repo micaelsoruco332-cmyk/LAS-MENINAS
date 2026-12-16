@@ -155,7 +155,7 @@ function getProductCollectionValues(product) {
   return [...uniqueCollections.values()];
 }
 
-function Header({ itemCount, cartPulseKey, onOpenCart }) {
+function Header({ itemCount, cartPulseKey, onOpenCart, onSelectCategory }) {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const closeMenu = () => setMenuOpen(false);
@@ -177,6 +177,15 @@ function Header({ itemCount, cartPulseKey, onOpenCart }) {
       </button>
       <nav className={`main-nav${menuOpen ? " is-open" : ""}`} aria-label="Navegación principal">
         <a href="#productos" onClick={closeMenu}>Tienda</a>
+        <a
+          href="#productos"
+          onClick={() => {
+            onSelectCategory("Sale");
+            closeMenu();
+          }}
+        >
+          SALE
+        </a>
         <a href="#ventas" onClick={closeMenu}>Ventas</a>
         <a href="#nosotros" onClick={closeMenu}>Nosotras</a>
         <a href="#origen" onClick={closeMenu}>De dónde somos</a>
@@ -796,7 +805,6 @@ function Storefront() {
   const [activeColor, setActiveColor] = useState("Todos");
   const [areColorOptionsOpen, setAreColorOptionsOpen] = useState(false);
   const [activeCollection, setActiveCollection] = useState("Todas");
-  const [areCollectionOptionsOpen, setAreCollectionOptionsOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [visibleProductCount, setVisibleProductCount] = useState(PRODUCTS_PER_PAGE);
   const [cart, setCart] = useState([]);
@@ -896,6 +904,7 @@ function Storefront() {
       .filter((category) => category && category !== "Todo" && category !== "Sale")),
     "Sale"
   ], [products]);
+  const categoryRowLength = Math.ceil(categories.length / 2);
 
   const categoryProducts = useMemo(() => products.filter((product) =>
     activeCategory === "Todo"
@@ -906,6 +915,8 @@ function Storefront() {
   const availableColorFilters = useMemo(() => new Set(categoryProducts.flatMap(getProductColorFilters)), [categoryProducts]);
   const collectionOptions = useMemo(() => [...new Set(categoryProducts.flatMap(getProductCollectionValues))]
     .sort((left, right) => left.localeCompare(right, "es", { sensitivity: "base" })), [categoryProducts]);
+  const collectionFilterOptions = ["Todas", ...collectionOptions];
+  const collectionRowLength = Math.ceil(collectionFilterOptions.length / 2);
 
   const visibleProducts = useMemo(() => {
     const term = search.trim().toLocaleLowerCase("es");
@@ -984,6 +995,13 @@ function Storefront() {
       .filter((item) => item.quantity > 0));
   };
 
+  const selectCategory = (category) => {
+    setActiveCategory(category);
+    setActiveColor("Todos");
+    setActiveCollection("Todas");
+    setVisibleProductCount(PRODUCTS_PER_PAGE);
+  };
+
   const reserveStockForOrder = async (items) => {
     const { reserveProductStock } = await import("./firebase.js");
     await reserveProductStock(items.map(({ id, size, quantity }) => ({ id, size, quantity })));
@@ -1000,6 +1018,7 @@ function Storefront() {
         itemCount={itemCount}
         cartPulseKey={cartPulseKey}
         onOpenCart={() => setCartOpen(true)}
+        onSelectCategory={selectCategory}
       />
       <main>
         <Hero />
@@ -1032,20 +1051,19 @@ function Storefront() {
           </div>
           <div className="collection-toolbar">
             <div className="category-filters" aria-label="Filtrar productos">
-              {categories.map((category) => (
+              {categories.map((category, index) => (
                 <button
                   className={activeCategory === category ? "filter-chip is-active" : "filter-chip"}
                   key={category}
+                  style={{
+                    gridRow: index < categoryRowLength ? 1 : 2,
+                    gridColumn: index < categoryRowLength ? index + 1 : index - categoryRowLength + 1
+                  }}
                   type="button"
                   aria-pressed={activeCategory === category}
-                  onClick={() => {
-                    setActiveCategory(category);
-                    setActiveColor("Todos");
-                    setActiveCollection("Todas");
-                    setVisibleProductCount(PRODUCTS_PER_PAGE);
-                  }}
+                  onClick={() => selectCategory(category)}
                 >
-                  {category}
+                  {category === "Sale" ? "SALE" : category}
                 </button>
               ))}
             </div>
@@ -1110,13 +1128,17 @@ function Storefront() {
             </div>
           </div>
           {collectionOptions.length > 0 && (
-            <div className={`collection-filter-row${areCollectionOptionsOpen ? " is-expanded" : ""}`} role="group" aria-label="Filtrar por colección">
+            <div className="collection-filter-row" role="group" aria-label="Filtrar por colección">
               <span className="color-filter-label">Colección</span>
               <div className="category-filters">
-                {["Todas", ...collectionOptions].map((collection) => (
+                {collectionFilterOptions.map((collection, index) => (
                   <button
                     className={activeCollection === collection ? "filter-chip is-active" : "filter-chip"}
                     key={collection}
+                    style={{
+                      gridRow: index < collectionRowLength ? 1 : 2,
+                      gridColumn: index < collectionRowLength ? index + 1 : index - collectionRowLength + 1
+                    }}
                     type="button"
                     aria-pressed={activeCollection === collection}
                     onClick={() => {
@@ -1128,17 +1150,6 @@ function Storefront() {
                   </button>
                 ))}
               </div>
-              {collectionOptions.length > 7 && (
-                <button
-                  className="collection-expand-toggle"
-                  type="button"
-                  aria-expanded={areCollectionOptionsOpen}
-                  onClick={() => setAreCollectionOptionsOpen((open) => !open)}
-                >
-                  {areCollectionOptionsOpen ? "Ver menos" : "Ver todas las colecciones"}
-                  <span aria-hidden="true">{areCollectionOptionsOpen ? "⌃" : "⌄"}</span>
-                </button>
-              )}
             </div>
           )}
           {catalogLoading ? (
@@ -1187,7 +1198,7 @@ function Storefront() {
             <a
               className="button button-light"
               href="#productos"
-              onClick={() => setActiveCategory("Sale")}
+              onClick={() => selectCategory("Sale")}
             >
               Ver las piezas en sale <span aria-hidden="true">↗</span>
             </a>

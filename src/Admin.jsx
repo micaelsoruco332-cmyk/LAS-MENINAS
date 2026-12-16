@@ -12,6 +12,46 @@ import {
 } from "./firebase.js";
 
 const ADMIN_EMAIL = "lasmeninasboutique01@gmail.com";
+const DISCOUNT_OPTIONS = Array.from({ length: 99 }, (_, index) => String(index + 1));
+
+function getProductMissingInfo(product) {
+  const images = [
+    product.image,
+    ...(Array.isArray(product.gallery) ? product.gallery : [])
+  ];
+  const hasImages = images.some((image) =>
+    typeof image === "string" && image.trim() && !/(?:medida|talle|tabla)/i.test(image));
+  const hasDescription = [product.description, product.longDescription]
+    .some((description) => typeof description === "string" && description.trim());
+  const variants = Array.isArray(product.variants) ? product.variants : [];
+  const variantsWithSizes = variants.filter((variant) => String(variant?.size || "").trim());
+  const legacySizes = Array.isArray(product.sizes)
+    ? product.sizes.filter((size) => String(size || "").trim())
+    : String(product.sizes || "").split(",").filter((size) => size.trim());
+  const hasSizes = variantsWithSizes.length > 0 || legacySizes.length > 0;
+  const hasStock = variantsWithSizes.some((variant) => Number(variant.stock) > 0);
+
+  return [
+    !hasImages && "fotos",
+    !hasDescription && "descripción",
+    !hasSizes && "talles",
+    hasSizes && !hasStock && "stock"
+  ].filter(Boolean);
+}
+
+function getInitialDiscountPercent(product) {
+  const savedPercent = Number(product.discountPercent);
+  if (Number.isFinite(savedPercent) && savedPercent > 0 && savedPercent < 100) {
+    return String(savedPercent);
+  }
+
+  const oldPrice = Number(product.oldPrice);
+  const price = Number(product.price);
+  if (oldPrice > price && price > 0) {
+    return ((oldPrice - price) / oldPrice * 100).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+  }
+  return "10";
+}
 
 function createProduct(id) {
   return {
@@ -47,10 +87,17 @@ function ProductEditor({ product, isNew = false, onSave, onDelete, saving }) {
     collection: Array.isArray(product.collection)
       ? product.collection.join(", ")
       : String(product.collection || ""),
-    price: product.price == null ? "" : String(product.price),
+    price: product.price == null
+      ? ""
+      : String(Number(product.oldPrice) > Number(product.price) ? product.oldPrice : product.price),
     description: String(product.description || ""),
-    image: String(product.image || ""),
+    images: [...new Set([
+      product.image,
+      ...(Array.isArray(product.gallery) ? product.gallery : [])
+    ].filter((image) => typeof image === "string" && image.trim()))],
     active: product.active !== false,
+    onSale: Number(product.oldPrice) > Number(product.price),
+    discountPercent: getInitialDiscountPercent(product),
     variants: Array.isArray(product.variants)
       ? product.variants.map((variant) => ({
         size: String(variant.size || ""),
@@ -62,6 +109,13 @@ function ProductEditor({ product, isNew = false, onSave, onDelete, saving }) {
 
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const updateImage = (index, value) => {
+    setForm((current) => ({
+      ...current,
+      images: current.images.map((image, imageIndex) => imageIndex === index ? value : image),
+    }));
   };
 
   const updateVariant = (index, field, value) => {
@@ -91,6 +145,11 @@ function ProductEditor({ product, isNew = false, onSave, onDelete, saving }) {
       setError("Para mostrar el producto en la tienda, asignale un precio mayor a cero.");
       return;
     }
+    const discountPercent = Number(form.discountPercent);
+    if (form.onSale && (!Number.isFinite(discountPercent) || discountPercent <= 0 || discountPercent >= 100)) {
+      setError("El descuento debe ser un porcentaje mayor que 0 y menor que 100.");
+      return;
+    }
 
     const variants = [];
     const seenSizes = new Set();
@@ -115,8 +174,18 @@ function ProductEditor({ product, isNew = false, onSave, onDelete, saving }) {
       return;
     }
 
-    const gallery = Array.isArray(product.gallery) ? product.gallery : [];
-    const image = form.image.trim();
+    const images = [...new Set(form.images.map((image) => image.trim()).filter(Boolean))];
+    if (images.some((image) => image.length > 500)) {
+      setError("Cada URL o ruta de imagen puede tener hasta 500 caracteres.");
+      return;
+    }
+    const discountedPrice = form.onSale
+      ? Math.round(price * (100 - discountPercent) / 100)
+      : price;
+    if (form.onSale && (discountedPrice <= 0 || discountedPrice >= price)) {
+      setError("El descuento debe reducir el precio y dejar el precio final por encima de cero.");
+      return;
+    }
     try {
       await onSave({
         ...product,
@@ -124,12 +193,13 @@ function ProductEditor({ product, isNew = false, onSave, onDelete, saving }) {
         name,
         category,
         collection: form.collection.trim() || null,
-        price,
+        price: discountedPrice,
+        oldPrice: form.onSale ? price : null,
+        discountPercent: form.onSale ? discountPercent : null,
+        badge: form.onSale ? "Sale" : product.badge === "Sale" ? null : product.badge || null,
         description: form.description.trim() || null,
-        image: image || null,
-        gallery: image
-          ? [image, ...gallery.filter((entry) => entry !== product.image && entry !== image)]
-          : gallery.filter((entry) => entry !== product.image),
+        image: images[0] || null,
+        gallery: images,
         sizes: variants.map((variant) => variant.size),
         variants,
         active: form.active,
@@ -179,7 +249,7 @@ function ProductEditor({ product, isNew = false, onSave, onDelete, saving }) {
           />
         </label>
         <label className="admin-field">
-          Precio (ARS)
+          Precio {form.onSale ? "original" : ""} (ARS)
           <input
             type="number"
             min="0"
@@ -206,15 +276,78 @@ function ProductEditor({ product, isNew = false, onSave, onDelete, saving }) {
             onChange={(event) => updateField("description", event.target.value)}
           />
         </label>
-        <label className="admin-field admin-field-wide">
-          Imagen (URL o ruta, por ejemplo /products/imagen.webp)
-          <input
-            maxLength={500}
-            value={form.image}
-            onChange={(event) => updateField("image", event.target.value)}
-          />
-        </label>
       </div>
+
+      <div className="admin-sale-settings">
+        <label className="admin-active-toggle">
+          <input
+            type="checkbox"
+            checked={form.onSale}
+            onChange={(event) => updateField("onSale", event.target.checked)}
+          />
+          <span>Agregar este producto a Sale</span>
+        </label>
+        {form.onSale && (
+          <label className="admin-field admin-sale-discount">
+            Descuento
+            <select
+              value={form.discountPercent}
+              onChange={(event) => updateField("discountPercent", event.target.value)}
+            >
+              {!DISCOUNT_OPTIONS.includes(form.discountPercent) && (
+                <option value={form.discountPercent}>{form.discountPercent}% (actual)</option>
+              )}
+              {DISCOUNT_OPTIONS.map((percent) => (
+                <option value={percent} key={percent}>{percent}%</option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+
+      <section className="admin-images" aria-label="Imágenes del producto">
+        <div className="admin-images-heading">
+          <div>
+            <h3>Imágenes del producto</h3>
+            <p>La primera será la imagen principal. Usá una URL o ruta, por ejemplo /products/imagen.webp.</p>
+          </div>
+          <button
+            className="admin-button admin-button-secondary"
+            type="button"
+            onClick={() => updateField("images", [...form.images, ""])}
+          >
+            Agregar imagen
+          </button>
+        </div>
+        {form.images.length === 0 ? (
+          <p className="admin-empty-variants">Todavía no hay imágenes. Agregá una para mostrar el producto.</p>
+        ) : (
+          <div className="admin-image-list">
+            {form.images.map((image, index) => (
+              <div className="admin-image-row" key={`image-${index}`}>
+                <ProductThumbnail src={image} />
+                <label className="admin-field">
+                  {index === 0 ? "Imagen principal" : `Imagen ${index + 1}`}
+                  <input
+                    maxLength={500}
+                    value={image}
+                    placeholder="/products/imagen.webp"
+                    onChange={(event) => updateImage(index, event.target.value)}
+                  />
+                </label>
+                <button
+                  className="admin-remove-variant"
+                  type="button"
+                  aria-label={`Quitar imagen ${index + 1}`}
+                  onClick={() => updateField("images", form.images.filter((_, imageIndex) => imageIndex !== index))}
+                >
+                  Quitar
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <div className="admin-variants">
         <div className="admin-variants-heading">
@@ -292,6 +425,7 @@ function AdminProductCard({ product, onSave, onDelete, saving }) {
   const [expanded, setExpanded] = useState(false);
   const variants = Array.isArray(product.variants) ? product.variants : [];
   const units = variants.reduce((total, variant) => total + (Number(variant.stock) || 0), 0);
+  const missingInfo = getProductMissingInfo(product);
 
   return (
     <article className="admin-product-card admin-product-card-collapsed">
@@ -306,6 +440,9 @@ function AdminProductCard({ product, onSave, onDelete, saving }) {
           <span className="admin-product-summary-text">
             <strong>#{product.id} · {product.name || "Sin nombre"}</strong>
             <small>{product.category || "Sin categoría"} · {variants.length} talles · {units} unidades</small>
+            {missingInfo.length > 0 && (
+              <small className="admin-product-issues">Falta: {missingInfo.join(", ")}</small>
+            )}
           </span>
         </span>
         <span className={product.active ? "admin-product-status is-active" : "admin-product-status"}>
@@ -352,6 +489,7 @@ function AdminPanel() {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
+  const [showIncomplete, setShowIncomplete] = useState(false);
   const [creating, setCreating] = useState(false);
   const [savingId, setSavingId] = useState(null);
   const [notice, setNotice] = useState("");
@@ -398,10 +536,15 @@ function AdminPanel() {
   const filteredProducts = useMemo(() => {
     const term = search.trim().toLocaleLowerCase("es");
     return products.filter((product) =>
-      `${product.id} ${product.name || ""} ${product.category || ""}`
+      (!showIncomplete || getProductMissingInfo(product).length > 0)
+      && `${product.id} ${product.name || ""} ${product.category || ""}`
         .toLocaleLowerCase("es")
         .includes(term));
-  }, [products, search]);
+  }, [products, search, showIncomplete]);
+  const incompleteCount = useMemo(
+    () => products.filter((product) => getProductMissingInfo(product).length > 0).length,
+    [products]
+  );
 
   const handleSignIn = async (event) => {
     event.preventDefault();
@@ -541,7 +684,17 @@ function AdminPanel() {
               onChange={(event) => setSearch(event.target.value)}
             />
           </label>
-          <span>{products.length} productos cargados</span>
+          <div className="admin-toolbar-actions">
+            <button
+              className={showIncomplete ? "admin-button admin-button-primary" : "admin-button admin-button-secondary"}
+              type="button"
+              onClick={() => setShowIncomplete((current) => !current)}
+              aria-pressed={showIncomplete}
+            >
+              {showIncomplete ? "Mostrar todos" : `Ver incompletos (${incompleteCount})`}
+            </button>
+            <span>{products.length} productos cargados</span>
+          </div>
         </div>
 
         {notice && <p className="admin-message admin-message-success" role="status">{notice}</p>}
@@ -571,7 +724,11 @@ function AdminPanel() {
                 />
             ))}
             {filteredProducts.length === 0 && !creating && (
-              <p className="admin-empty">No hay productos que coincidan con esa búsqueda.</p>
+              <p className="admin-empty">
+                {showIncomplete
+                  ? "No hay productos incompletos que coincidan con esa búsqueda."
+                  : "No hay productos que coincidan con esa búsqueda."}
+              </p>
             )}
           </div>
         )}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 const GOOGLE_MAPS_URL = "https://maps.app.goo.gl/rm59Ki9UGxPc5Sfy5";
 const ROTATION_INTERVAL = 6000;
@@ -32,24 +32,26 @@ const testimonials = [
 export default function Testimonials() {
   const [offset, setOffset] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [direction, setDirection] = useState(0);
   const visibleTestimonials = Array.from(
     { length: 3 },
     (_, index) => testimonials[(offset + index) % testimonials.length]
   );
 
+  const move = useCallback((step) => {
+    setDirection(step);
+    setOffset((current) => (current + step + testimonials.length) % testimonials.length);
+  }, []);
+
   useEffect(() => {
     if (paused || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
 
     const intervalId = window.setInterval(() => {
-      setOffset((current) => (current + 1) % testimonials.length);
+      move(1);
     }, ROTATION_INTERVAL);
 
     return () => window.clearInterval(intervalId);
-  }, [paused]);
-
-  const move = (direction) => {
-    setOffset((current) => (current + direction + testimonials.length) % testimonials.length);
-  };
+  }, [move, paused]);
 
   return (
     <section className="testimonials-section scroll-reveal" id="opiniones" aria-labelledby="testimonials-title">
@@ -65,15 +67,20 @@ export default function Testimonials() {
         >
           <div className="testimonials-heading">
             <p className="eyebrow">Unas palabras de quienes nos eligen</p>
-            <h2 id="testimonials-title">La experiencia <em>LAS MENINAS.</em></h2>
+            <h2 id="testimonials-title">Experiencia <em>LAS MENINAS.</em></h2>
           </div>
 
           <div className="testimonial-grid" aria-live={paused ? "polite" : "off"}>
-            {visibleTestimonials.map((testimonial) => (
-              <article className="testimonial-card" key={testimonial.name}>
-                <p className="testimonial-stars" aria-label="5 de 5 estrellas">★★★★★</p>
-                <blockquote>{testimonial.text}</blockquote>
-                <p className="testimonial-author">{testimonial.name}</p>
+            {visibleTestimonials.map((testimonial, index) => (
+              <article className="testimonial-card" key={index}>
+                <div
+                  className={`testimonial-card-content${direction > 0 ? " is-next" : direction < 0 ? " is-previous" : ""}`}
+                  key={testimonial.name}
+                >
+                  <p className="testimonial-stars" aria-label="5 de 5 estrellas">★★★★★</p>
+                  <blockquote>{testimonial.text}</blockquote>
+                  <p className="testimonial-author">{testimonial.name}</p>
+                </div>
               </article>
             ))}
           </div>

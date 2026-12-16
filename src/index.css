@@ -993,7 +993,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, summary:focus-visibl
     scrollbar-width: thin;
     -webkit-overflow-scrolling: touch;
   }
+  .collection-toolbar .category-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    overflow: visible;
+    padding-bottom: 0;
+  }
   .filter-chip { min-height: 44px; flex: 0 0 auto; font-size: 11px; }
+  .collection-toolbar .filter-chip {
+    min-width: 0;
+    flex: initial;
+    white-space: normal;
+    text-align: center;
+  }
   .collection-toolbar > p { align-self: flex-end; }
   .color-filter-row, .collection-filter-row { align-items: flex-start; flex-direction: column; gap: 7px; }
   .color-filter-row > .color-filter-label { padding-top: 0; }

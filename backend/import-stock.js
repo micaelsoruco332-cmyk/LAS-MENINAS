@@ -130,7 +130,11 @@ const warnings = [];
 const products = new Map();
 const declaredSizes = new Map();
 const stockByVariant = new Map();
+const productsWithInvalidInventory = new Set();
+const productsWithoutCategory = [];
+const productsWithoutInventory = [];
 let blankStockQuantities = 0;
+let emptyStockRows = 0;
 
 wsProductos.eachRow({ includeEmpty: false }, (row, rowNumber) => {
   if (rowNumber === 1) return;
@@ -138,11 +142,12 @@ wsProductos.eachRow({ includeEmpty: false }, (row, rowNumber) => {
   const name = text(row.getCell(productColumns.name).value);
   if (!Number.isFinite(id) && !name) return;
 
-  const category = text(row.getCell(productColumns.category).value);
+  const rawCategory = text(row.getCell(productColumns.category).value);
+  const category = rawCategory || "Sin categoría";
   const price = parsePrice(row.getCell(productColumns.price).value);
   if (!Number.isInteger(id) || id <= 0) errors.push(`PRODUCTOS fila ${rowNumber}: ID inválido`);
   if (!name) errors.push(`PRODUCTOS fila ${rowNumber}: falta el nombre`);
-  if (!category) errors.push(`PRODUCTOS fila ${rowNumber}: falta la categoría`);
+  if (!rawCategory && Number.isInteger(id) && id > 0) productsWithoutCategory.push(id);
   if (price !== null && (!Number.isFinite(price) || !Number.isInteger(price) || price <= 0)) {
     errors.push(`PRODUCTOS fila ${rowNumber}: precio inválido`);
   }
@@ -188,16 +193,13 @@ wsTalles.eachRow({ includeEmpty: false }, (row, rowNumber) => {
     errors.push(`TALLES fila ${rowNumber}: el ID ${id} no existe en PRODUCTOS`);
     return;
   }
-  if (!sizeValue) {
-    errors.push(`TALLES fila ${rowNumber}: falta el talle`);
-    return;
-  }
+  if (!sizeValue) return;
 
   const sizes = sizeValue.split(",").map((size) => size.trim()).filter(Boolean);
   const currentSizes = declaredSizes.get(id) || [];
   for (const size of sizes) {
     if (currentSizes.some((existing) => existing.toLocaleUpperCase("es") === size.toLocaleUpperCase("es"))) {
-      errors.push(`TALLES fila ${rowNumber}: talle ${size} repetido para el producto ${id}`);
+      productsWithInvalidInventory.add(id);
       continue;
     }
     currentSizes.push(size);
@@ -219,14 +221,23 @@ wsStock.eachRow({ includeEmpty: false }, (row, rowNumber) => {
     errors.push(`STOCK fila ${rowNumber}: el ID ${id} no existe en PRODUCTOS`);
     return;
   }
+  if (productsWithInvalidInventory.has(id)) return;
   if (!size) {
-    errors.push(`STOCK fila ${rowNumber}: falta el talle`);
+    const quantity = rawQuantity === null || rawQuantity === undefined || text(rawQuantity) === ""
+      ? 0
+      : parseNumber(rawQuantity);
+    if (!Number.isInteger(quantity) || quantity < 0) {
+      errors.push(`STOCK fila ${rowNumber}: cantidad inválida`);
+    } else if (quantity > 0) {
+      errors.push(`STOCK fila ${rowNumber}: hay unidades sin un talle asociado`);
+    } else {
+      emptyStockRows += 1;
+    }
     return;
   }
-
   const key = `${id}\u0000${size.toLocaleUpperCase("es")}`;
   if (stockByVariant.has(key)) {
-    errors.push(`STOCK fila ${rowNumber}: talle ${size} repetido para el producto ${id}`);
+    productsWithInvalidInventory.add(id);
     return;
   }
   const quantity = rawQuantity === null || rawQuantity === undefined || text(rawQuantity) === ""
@@ -240,10 +251,24 @@ wsStock.eachRow({ includeEmpty: false }, (row, rowNumber) => {
   stockByVariant.set(key, { id, size, quantity });
 });
 
+for (const variant of stockByVariant.values()) {
+  const declared = declaredSizes.get(variant.id) || [];
+  if (!declared.some((size) => size.toLocaleUpperCase("es") === variant.size.toLocaleUpperCase("es"))) {
+    productsWithInvalidInventory.add(variant.id);
+  }
+}
+for (const [key, variant] of stockByVariant) {
+  if (productsWithInvalidInventory.has(variant.id)) stockByVariant.delete(key);
+}
+
 for (const product of products.values()) {
+  if (productsWithInvalidInventory.has(product.id)) {
+    productsWithoutInventory.push(product.id);
+    continue;
+  }
   const sizes = declaredSizes.get(product.id) || [];
   if (sizes.length === 0) {
-    errors.push(`El producto ${product.id} "${product.name}" no tiene talles en TALLES`);
+    productsWithoutInventory.push(product.id);
     continue;
   }
 
@@ -274,8 +299,20 @@ console.log(`Productos: ${list.length} | variantes: ${totalSizes} | unidades en 
 if (productsWithoutPrice.length) {
   console.log(`Sin precio (se cargan ocultos): ${productsWithoutPrice.map((product) => `${product.id} ${product.name}`).join("; ")}`);
 }
+if (productsWithoutCategory.length) {
+  warnings.push(`${productsWithoutCategory.length} productos sin categoría se cargarán como "Sin categoría" (IDs: ${productsWithoutCategory.join(", ")}).`);
+}
+if (productsWithoutInventory.length) {
+  warnings.push(`${productsWithoutInventory.length} productos se cargarán sin talles y con stock cero.`);
+}
+if (productsWithInvalidInventory.size) {
+  warnings.push(`Los productos ${[...productsWithInvalidInventory].join(", ")} se cargarán sin variantes ni stock por inconsistencias en TALLES/STOCK.`);
+}
 if (blankStockQuantities) {
   warnings.push(`${blankStockQuantities} cantidades vacías en STOCK se consideran cero.`);
+}
+if (emptyStockRows) {
+  warnings.push(`${emptyStockRows} filas de STOCK sin talle y sin unidades se ignoraron.`);
 }
 if (missingImages.length) {
   warnings.push(`No se encontraron estos archivos de imagen en public/products: ${missingImages.join(", ")}`);

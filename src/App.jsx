@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { products as demoProducts } from "./data/products.js";
+import CookieConsent from "./CookieConsent.jsx";
+import Testimonials from "./Testimonials.jsx";
+import { CART_STORAGE_KEY, hydrateCart, loadCartEntries, serializeCart } from "./cart.js";
+const AdminPanel = React.lazy(() => import("./Admin.jsx"));
 
 const PRODUCTS_PER_PAGE = 8;
 const WHATSAPP_PHONE = "5493884131698";
@@ -17,7 +20,6 @@ const colorFilters = [
   { value: "naranja", label: "Naranja", swatch: "#d78348", keywords: ["naranja", "orange", "sunset", "coral"] },
   { value: "animal-print", label: "Animal print", swatch: "#b69069", keywords: ["animal", "print", "leopardo", "cebra", "tigre"] }
 ];
-const CART_STORAGE_KEY = "las-meninas-cart";
 const formatPrice = (amount) =>
   new Intl.NumberFormat("es-AR", {
     style: "currency",
@@ -129,35 +131,6 @@ function getProductCollectionValues(product) {
     if (value && !uniqueCollections.has(key)) uniqueCollections.set(key, value);
   });
   return [...uniqueCollections.values()];
-}
-
-function loadCart(catalog) {
-  try {
-    const storedCart = window.localStorage.getItem(CART_STORAGE_KEY);
-    if (!storedCart) return [];
-
-    const entries = JSON.parse(storedCart);
-    const isValidCart = Array.isArray(entries) && entries.every((entry) =>
-      entry
-      && catalog.some((product) => product.id === entry.id
-        && (!entry.color || getProductColorValues(product).includes(entry.color)))
-      && typeof entry.size === "string"
-      && entry.size.trim().length > 0
-      && entry.size.length <= 20
-      && Number.isSafeInteger(entry.quantity)
-      && entry.quantity > 0);
-
-    if (!isValidCart) throw new Error("El carrito guardado tiene un formato inválido.");
-
-    return entries.map((entry) => ({
-      ...catalog.find((product) => product.id === entry.id),
-      size: entry.size,
-      quantity: entry.quantity
-    }));
-  } catch (error) {
-    console.error("No se pudo recuperar el carrito guardado.", error);
-    return [];
-  }
 }
 
 function Header({ itemCount, cartPulseKey, onOpenCart }) {
@@ -530,16 +503,20 @@ const emptyShippingInfo = {
   country: "Argentina"
 };
 
-function ShippingDialog({ open, initialValues, items, onClose, onSubmit }) {
+function ShippingDialog({ open, initialValues, items, onClose, onSubmit, onReserveStock, onOrderReserved }) {
   const dialogRef = useRef(null);
+  const reservationInFlight = useRef(false);
   const [values, setValues] = useState({ ...emptyShippingInfo, ...initialValues });
   const [whatsAppUrl, setWhatsAppUrl] = useState("");
+  const [reservationError, setReservationError] = useState("");
+  const [reserving, setReserving] = useState(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (open && dialog && !dialog.open) {
       setValues({ ...emptyShippingInfo, ...initialValues });
       setWhatsAppUrl("");
+      setReservationError("");
       dialog.showModal();
     }
     if (!open && dialog?.open) dialog.close();
@@ -549,13 +526,45 @@ function ShippingDialog({ open, initialValues, items, onClose, onSubmit }) {
     const { name, value } = event.currentTarget;
     setValues((current) => ({ ...current, [name]: value }));
     setWhatsAppUrl("");
+    setReservationError("");
   };
 
   const prepareOrder = (event) => {
     event.preventDefault();
     const url = createWhatsAppOrderUrl(items, values);
     setWhatsAppUrl(url);
+    setReservationError("");
     onSubmit(values);
+  };
+
+  const reserveAndOpenWhatsApp = async (event) => {
+    event.preventDefault();
+    if (reservationInFlight.current) return;
+
+    const whatsappWindow = window.open("about:blank", "_blank");
+    if (!whatsappWindow) {
+      setReservationError("Permití las ventanas emergentes para abrir WhatsApp y reservar el stock.");
+      return;
+    }
+
+    whatsappWindow.opener = null;
+    whatsappWindow.document.title = "Preparando tu pedido";
+    reservationInFlight.current = true;
+    setReserving(true);
+    setReservationError("");
+    try {
+      await onReserveStock(items);
+      onOrderReserved();
+      whatsappWindow.location.replace(whatsAppUrl);
+      onClose();
+    } catch (error) {
+      console.error("No se pudo reservar el stock del pedido.", error);
+      whatsappWindow.close();
+      setReservationError(error.message || "No se pudo reservar el stock. Revisá las cantidades e intentá de nuevo.");
+    } finally {
+      reservationInFlight.current = false;
+      setReserving(false);
+    }
   };
 
   return (
@@ -676,11 +685,18 @@ function ShippingDialog({ open, initialValues, items, onClose, onSubmit }) {
         </div>
         {whatsAppUrl && (
           <section className="whatsapp-order-ready" aria-live="polite">
-            <p>Tu pedido está listo. Se abrirá WhatsApp con el carrito, el subtotal y los datos que completaste.</p>
-            <a className="button button-dark whatsapp-order-link" href={whatsAppUrl} target="_blank" rel="noopener noreferrer">
-              Abrir WhatsApp y enviar pedido <span aria-hidden="true">↗</span>
-            </a>
-            <p className="whatsapp-order-note">En WhatsApp revisá el mensaje y tocá “Enviar” para completar el pedido.</p>
+            <p>Tu pedido está listo. Al abrir WhatsApp se reserva el stock de los productos del carrito.</p>
+            {reservationError && <p className="reservation-error" role="alert">{reservationError}</p>}
+            <button
+              className="button button-dark whatsapp-order-link"
+              type="button"
+              disabled={reserving}
+              onClick={reserveAndOpenWhatsApp}
+            >
+              {reserving ? "Reservando stock..." : "Reservar stock y abrir WhatsApp"}
+              {!reserving && <span aria-hidden="true"> ↗</span>}
+            </button>
+            <p className="whatsapp-order-note">El stock se descuenta al abrir. Si cancelás el pedido, escribinos para reponerlo.</p>
           </section>
         )}
       </form>
@@ -688,7 +704,7 @@ function ShippingDialog({ open, initialValues, items, onClose, onSubmit }) {
   );
 }
 
-function App() {
+function Storefront() {
   const [products, setProducts] = useState([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState("");
@@ -698,71 +714,91 @@ function App() {
   const [activeCollection, setActiveCollection] = useState("Todas");
   const [search, setSearch] = useState("");
   const [visibleProductCount, setVisibleProductCount] = useState(PRODUCTS_PER_PAGE);
-  const [cart, setCart] = useState(() => loadCart(demoProducts));
+  const [cart, setCart] = useState([]);
+  const [cartRestored, setCartRestored] = useState(false);
   const [cartPulseKey, setCartPulseKey] = useState(0);
   const [cartOpen, setCartOpen] = useState(false);
   const [shippingDialogOpen, setShippingDialogOpen] = useState(false);
   const [shippingInfo, setShippingInfo] = useState(null);
   const [activeProduct, setActiveProduct] = useState(null);
   const [notice, setNotice] = useState("");
+  const [cookiePreferencesOpen, setCookiePreferencesOpen] = useState(false);
   const noticeTimer = useRef(null);
+  const cartRestoredRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
+    let unsubscribe;
     import("./firebase.js")
-      .then(({ fetchActiveProducts }) => fetchActiveProducts())
-      .then((databaseProducts) => {
-        if (cancelled || !Array.isArray(databaseProducts)) return;
-        const realProducts = databaseProducts
-          .filter((product) => product && Number.isInteger(Number(product.id)))
-          .map((databaseProduct) => {
-            const variants = Array.isArray(databaseProduct.variants) ? databaseProduct.variants : [];
-            const productColor = databaseProduct.color
-              ?? (Array.isArray(databaseProduct.colors) ? databaseProduct.colors[0] : "");
-            const availableSizes = sortSizeLabels(variants
-              .filter((variant) => Number(variant.stock) > 0)
-              .map((variant) => String(variant.size)));
+      .then(({ subscribeActiveProducts }) => {
+        if (cancelled) return;
+        unsubscribe = subscribeActiveProducts((databaseProducts) => {
+          if (cancelled || !Array.isArray(databaseProducts)) return;
+          const realProducts = databaseProducts
+            .filter((product) => product && Number.isInteger(Number(product.id)))
+            .map((databaseProduct) => {
+              const variants = Array.isArray(databaseProduct.variants) ? databaseProduct.variants : [];
+              const productColor = databaseProduct.color
+                ?? (Array.isArray(databaseProduct.colors) ? databaseProduct.colors[0] : "");
+              const availableSizes = sortSizeLabels(variants
+                .filter((variant) => Number(variant.stock) > 0)
+                .map((variant) => String(variant.size)));
 
-            return {
-              id: Number(databaseProduct.id),
-              name: String(databaseProduct.name || ""),
-              category: String(databaseProduct.category || "Sin categoría"),
-              collections: (Array.isArray(databaseProduct.collection)
-                ? databaseProduct.collection
-                : String(databaseProduct.collection || "").split(","))
-                .map((collection) => String(collection).trim())
-                .filter(Boolean),
-              price: Number(databaseProduct.price) || 0,
-              oldPrice: databaseProduct.oldPrice ? Number(databaseProduct.oldPrice) : null,
-              description: String(databaseProduct.description || ""),
-              longDescription: String(databaseProduct.longDescription || databaseProduct.description || ""),
-              material: String(databaseProduct.material || ""),
-              fit: String(databaseProduct.fit || ""),
-              sizes: availableSizes.length ? availableSizes.join(", ") : "Sin stock",
-              variants,
-              care: String(databaseProduct.care || ""),
-              badge: String(databaseProduct.badge || ""),
-              image: databaseProduct.image ? String(databaseProduct.image) : null,
-              gallery: Array.isArray(databaseProduct.gallery) ? databaseProduct.gallery : [],
-              color: String(productColor || "").trim(),
-              colors: Array.isArray(databaseProduct.colors) ? databaseProduct.colors : [],
-              weight: Number(databaseProduct.weightG) || 300,
-              height: Number(databaseProduct.heightCm) || 5,
-              width: Number(databaseProduct.widthCm) || 15,
-              length: Number(databaseProduct.lengthCm) || 20
-            };
-          });
-        setProducts(realProducts);
+              return {
+                id: Number(databaseProduct.id),
+                name: String(databaseProduct.name || ""),
+                category: String(databaseProduct.category || "Sin categoría"),
+                collections: (Array.isArray(databaseProduct.collection)
+                  ? databaseProduct.collection
+                  : String(databaseProduct.collection || "").split(","))
+                  .map((collection) => String(collection).trim())
+                  .filter(Boolean),
+                price: Number(databaseProduct.price) || 0,
+                oldPrice: databaseProduct.oldPrice ? Number(databaseProduct.oldPrice) : null,
+                description: String(databaseProduct.description || ""),
+                longDescription: String(databaseProduct.longDescription || databaseProduct.description || ""),
+                material: String(databaseProduct.material || ""),
+                fit: String(databaseProduct.fit || ""),
+                sizes: availableSizes.length ? availableSizes.join(", ") : "Sin stock",
+                variants,
+                care: String(databaseProduct.care || ""),
+                badge: String(databaseProduct.badge || ""),
+                image: databaseProduct.image ? String(databaseProduct.image) : null,
+                gallery: Array.isArray(databaseProduct.gallery) ? databaseProduct.gallery : [],
+                color: String(productColor || "").trim(),
+                colors: Array.isArray(databaseProduct.colors) ? databaseProduct.colors : [],
+                weight: Number(databaseProduct.weightG) || 300,
+                height: Number(databaseProduct.heightCm) || 5,
+                width: Number(databaseProduct.widthCm) || 15,
+                length: Number(databaseProduct.lengthCm) || 20
+              };
+            });
+          setProducts(realProducts);
+          if (!cartRestoredRef.current) {
+            setCart(hydrateCart(loadCartEntries(), realProducts));
+            setCartRestored(true);
+            cartRestoredRef.current = true;
+          }
+          setCatalogError("");
+          setCatalogLoading(false);
+        }, (error) => {
+          console.error("No se pudo mantener actualizado el catálogo de Firestore.", error);
+          if (!cancelled && !cartRestoredRef.current) {
+            setCatalogError("No pudimos cargar el catálogo. Probá de nuevo más tarde.");
+            setCatalogLoading(false);
+          }
+        });
       })
       .catch((error) => {
         console.error("No se pudo cargar el catálogo de Firestore.", error);
-        if (!cancelled) setCatalogError("No pudimos cargar el catálogo. Probá de nuevo más tarde.");
-      })
-      .finally(() => {
-        if (!cancelled) setCatalogLoading(false);
+        if (!cancelled && !cartRestoredRef.current) {
+          setCatalogError("No pudimos cargar el catálogo. Probá de nuevo más tarde.");
+          setCatalogLoading(false);
+        }
       });
     return () => {
       cancelled = true;
+      if (unsubscribe) unsubscribe();
     };
   }, []);
 
@@ -832,14 +868,14 @@ function App() {
   };
 
   useEffect(() => {
+    if (!cartRestored) return;
     try {
-      const entries = cart.map(({ id, size, quantity }) => ({ id, size, quantity }));
-      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(entries));
+      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(serializeCart(cart)));
     } catch (error) {
       console.error("No se pudo guardar el carrito en este navegador.", error);
       showNotice("No se pudo guardar tu bolsa para la próxima visita.");
     }
-  }, [cart]);
+  }, [cart, cartRestored]);
 
   const addToCart = (product, size) => {
     setCartPulseKey((currentKey) => currentKey + 1);
@@ -861,6 +897,11 @@ function App() {
         ? { ...item, quantity: item.quantity + amount }
         : item)
       .filter((item) => item.quantity > 0));
+  };
+
+  const reserveStockForOrder = async (items) => {
+    const { reserveProductStock } = await import("./firebase.js");
+    await reserveProductStock(items.map(({ id, size, quantity }) => ({ id, size, quantity })));
   };
 
   return (
@@ -1054,55 +1095,72 @@ function App() {
             >
               Ver las piezas en sale <span aria-hidden="true">↗</span>
             </a>
+            <p className="sale-tagline" id="nosotros">La lencería también es una forma de sentirte vos misma.</p>
             <span className="sale-sparkle" aria-hidden="true">✳</span>
           </div>
         </section>
 
-        <section className="about-section scroll-reveal" id="nosotros">
-          <div className="about-mark" aria-hidden="true">LM</div>
-          <div className="about-copy">
-            <p className="eyebrow">Un poco de nosotras</p>
-            <h2>La lencería también es una forma de sentirte <em>vos misma.</em></h2>
-            <p>LAS MENINAS nace para celebrar la comodidad, la confianza y los pequeños detalles. Elegimos lencería femenina para acompañarte en tus días, a tu ritmo y a tu manera.</p>
-            <a className="text-link" href="#origen">Conocé nuestra historia <span aria-hidden="true">↗</span></a>
-          </div>
-        </section>
+        <Testimonials />
 
         <section className="origin-section scroll-reveal" id="origen">
-          <p className="eyebrow">Nuestro local</p>
-          <h2>LAS MENINAS<br /><em>Jujuy.</em></h2>
-          <p>Boutique de carteras y ropa interior. Visitános o escribinos para más información.</p>
-          <address className="store-contact" aria-label="Información del local">
-            <a
-              className="store-contact-item"
-              href="https://www.google.com/maps/search/?api=1&query=El+Chichalero+495+esquina+El+Carnaval+Jujuy+Argentina"
-              target="_blank"
-              rel="noreferrer"
-            >
-              <span className="store-contact-label">DOMICILIO</span>
-              <span className="store-contact-value">El Chichalero 495<br />Esquina El Carnaval</span>
-            </a>
-            <a className="store-contact-item" href="tel:+543884131698">
-              <span className="store-contact-label">CELU / WHATSAPP</span>
-              <span className="store-contact-value">388 413-1698</span>
-            </a>
-            <a
-              className="store-contact-item"
-              href="https://www.instagram.com/lasmeninas2/"
-              target="_blank"
-              rel="noreferrer"
-            >
-              <span className="store-contact-label">INSTAGRAM</span>
-              <span className="store-contact-value">@lasmeninas2</span>
-            </a>
-            <p className="store-contact-item">
-              <span className="store-contact-label">FACEBOOK</span>
-              <span className="store-contact-value">LAS MENINAS</span>
-            </p>
-          </address>
-          <a className="button button-dark faq-button" href="#preguntas-frecuentes">
-            Preguntas frecuentes <span aria-hidden="true">↓</span>
-          </a>
+          <div className="origin-layout">
+            <div className="origin-copy">
+              <p className="eyebrow">Un espacio para encontrarnos</p>
+              <h2>LAS MENINAS<br /><em>Jujuy.</em></h2>
+              <p>Boutique de carteras y ropa interior. Te esperamos para ayudarte a encontrar algo especial.</p>
+              <a className="button button-dark origin-faq-button" href="#preguntas-frecuentes">
+                Preguntas frecuentes <span aria-hidden="true">↓</span>
+              </a>
+            </div>
+            <div className="origin-card">
+              <div className="origin-map-art" aria-hidden="true">
+                <span className="origin-map-label">SAN SALVADOR DE JUJUY</span>
+                <span className="origin-map-pin">
+                  <svg viewBox="0 0 24 24" focusable="false">
+                    <path d="M12 22s7-6.2 7-13a7 7 0 1 0-14 0c0 6.8 7 13 7 13Z" />
+                    <circle cx="12" cy="9" r="2.4" />
+                  </svg>
+                </span>
+                <span className="origin-map-caption">LAS MENINAS · JUJUY</span>
+              </div>
+              <address className="store-contact" aria-label="Información del local">
+                <a
+                  className="store-contact-item"
+                  href="https://www.google.com/maps/search/?api=1&query=El+Chichalero+495+esquina+El+Carnaval+Jujuy+Argentina"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <span className="store-contact-label">DOMICILIO</span>
+                  <span className="store-contact-value">El Chichalero 495<br />Esquina El Carnaval</span>
+                </a>
+                <a className="store-contact-item" href="tel:+543884131698">
+                  <span className="store-contact-label">CELU / WHATSAPP</span>
+                  <span className="store-contact-value">388 413-1698</span>
+                </a>
+                <a
+                  className="store-contact-item"
+                  href="https://www.instagram.com/lasmeninas2/"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <span className="store-contact-label">INSTAGRAM</span>
+                  <span className="store-contact-value">@lasmeninas2</span>
+                </a>
+                <p className="store-contact-item">
+                  <span className="store-contact-label">FACEBOOK</span>
+                  <span className="store-contact-value">LAS MENINAS</span>
+                </p>
+              </address>
+              <a
+                className="button button-dark origin-directions"
+                href="https://www.google.com/maps/search/?api=1&query=El+Chichalero+495+esquina+El+Carnaval+Jujuy+Argentina"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Cómo llegar <span aria-hidden="true">↗</span>
+              </a>
+            </div>
+          </div>
           <span className="origin-flower" aria-hidden="true">✳</span>
         </section>
 
@@ -1149,6 +1207,9 @@ function App() {
           <span>© 2026 LAS MENINAS</span>
           <a href="#preguntas-frecuentes">Preguntas frecuentes</a>
           <a href="#origen">Hecho en Jujuy</a>
+          <button type="button" className="cookie-preferences-link" onClick={() => setCookiePreferencesOpen(true)}>
+            Preferencias de cookies
+          </button>
         </div>
       </footer>
 
@@ -1166,15 +1227,28 @@ function App() {
         items={cart}
         onClose={() => setShippingDialogOpen(false)}
         onSubmit={setShippingInfo}
+        onReserveStock={reserveStockForOrder}
+        onOrderReserved={() => setCart([])}
       />
       <ProductDetailDialog
         product={activeProduct}
         onAdd={addToCart}
         onClose={() => setActiveProduct(null)}
       />
+      <CookieConsent
+        openPreferences={cookiePreferencesOpen}
+        onClosePreferences={() => setCookiePreferencesOpen(false)}
+      />
       <div className={`toast${notice ? " is-visible" : ""}`} role="status" aria-live="polite">{notice}</div>
     </>
   );
 }
 
-export default App;
+export default function App() {
+  if (window.location.pathname !== "/admin") return <Storefront />;
+  return (
+    <React.Suspense fallback={<main className="admin-page"><p className="admin-loading">Cargando panel...</p></main>}>
+      <AdminPanel />
+    </React.Suspense>
+  );
+}

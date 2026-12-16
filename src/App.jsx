@@ -7,6 +7,28 @@ const AdminPanel = React.lazy(() => import("./Admin.jsx"));
 const PRODUCTS_PER_PAGE = 8;
 const WHATSAPP_PHONE = "5493884131698";
 const sizes = ["S", "M", "L", "XL"];
+const HERO_SLIDES = [
+  {
+    image: "/products/balconette.almendra.adelante.webp",
+    alt: "Corpiño de encaje color almendra",
+    caption: "Delicadeza en cada detalle"
+  },
+  {
+    image: "/products/body.escotado.passion.webp",
+    alt: "Body de encaje rojo",
+    caption: "Un toque de pasión"
+  },
+  {
+    image: "/products/camisolin.passion.webp",
+    alt: "Camisolín rojo de encaje",
+    caption: "Suavidad para tus momentos"
+  },
+  {
+    image: "/products/corset.con.arco.venecia.webp",
+    alt: "Corset negro de encaje",
+    caption: "Encontrá tu propio estilo"
+  }
+];
 const colorFilters = [
   { value: "rojo", label: "Rojo", swatch: "#a92f42", keywords: ["rojo", "roja", "red", "malbec", "vino", "borgona", "burgundy"] },
   { value: "blanco", label: "Blanco", swatch: "#fffdf8", keywords: ["blanco", "blanca", "white", "ivory", "marfil", "perla"] },
@@ -174,17 +196,61 @@ function Header({ itemCount, cartPulseKey, onOpenCart }) {
 }
 
 function Hero() {
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    if (paused || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
+    const intervalId = window.setInterval(() => {
+      setActiveSlide((current) => (current + 1) % HERO_SLIDES.length);
+    }, 8000);
+    return () => window.clearInterval(intervalId);
+  }, [paused]);
+
+  const moveSlide = (direction) => {
+    setActiveSlide((current) => (current + direction + HERO_SLIDES.length) % HERO_SLIDES.length);
+  };
+  const slide = HERO_SLIDES[activeSlide];
+
   return (
     <section className="hero" id="inicio">
-      <div className="hero-image">
+      <div
+        className="hero-image"
+        onMouseEnter={() => setPaused(true)}
+        onMouseLeave={() => setPaused(false)}
+        onFocus={() => setPaused(true)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setPaused(false);
+        }}
+      >
         <img
-          src="https://images.unsplash.com/photo-1594631775771-890a902ae42d?auto=format&fit=crop&w=1800&q=90"
-          alt="Lencería rosa y perfume sobre sábanas claras"
-          fetchPriority="high"
+          key={slide.image}
+          src={slide.image}
+          alt={slide.alt}
+          fetchPriority={activeSlide === 0 ? "high" : "auto"}
         />
         <div className="hero-image-shade" />
-        <p className="hero-image-caption">Tu lencería, a tu manera</p>
+        <p className="hero-image-caption" key={slide.caption}>{slide.caption}</p>
         <span className="hero-stamp">LM<br />JUJUY</span>
+        <div className="hero-controls" role="group" aria-label="Galería de inicio">
+          <button type="button" className="hero-slide-arrow" onClick={() => moveSlide(-1)} aria-label="Imagen anterior">‹</button>
+          <div className="hero-slide-dots" role="group" aria-label="Elegir imagen">
+            {HERO_SLIDES.map((heroSlide, index) => (
+              <button
+                type="button"
+                key={heroSlide.image}
+                className={index === activeSlide ? "hero-slide-dot is-active" : "hero-slide-dot"}
+                onClick={() => setActiveSlide(index)}
+                aria-label={`Mostrar imagen ${index + 1}: ${heroSlide.caption}`}
+                aria-pressed={index === activeSlide}
+              />
+            ))}
+          </div>
+          <span className="hero-index" aria-hidden="true">
+            {String(activeSlide + 1).padStart(2, "0")} / {String(HERO_SLIDES.length).padStart(2, "0")}
+          </span>
+          <button type="button" className="hero-slide-arrow" onClick={() => moveSlide(1)} aria-label="Imagen siguiente">›</button>
+        </div>
       </div>
       <div className="hero-copy">
         <p className="eyebrow">Lencería elegida para vos</p>
@@ -200,7 +266,6 @@ function Hero() {
           <span>Tu intimidad. Tu manera.</span>
         </div>
       </div>
-      <span className="hero-index" aria-hidden="true">01 / 04</span>
     </section>
   );
 }
@@ -357,6 +422,25 @@ function ProductDetailDialog({ product, onAdd, onClose }) {
               <strong>{formatPrice(product.price)}</strong>
             </div>
             <p className="detail-description">{product.longDescription}</p>
+            <div className="detail-trust">
+              <p>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" />
+                  <path d="m9 12 2 2 4-4" />
+                </svg>
+                <span><strong>Tu información personal está protegida.</strong> La cuidamos durante todo el proceso de compra.</span>
+              </p>
+              <p>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M20 7v5h-5M4 17v-5h5" />
+                  <path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2" />
+                </svg>
+                <span>
+                  <strong>Cambios y devoluciones.</strong> Encontrá la información en Preguntas frecuentes. Si necesitás más detalles,{" "}
+                  <a className="detail-trust-link" href="https://wa.me/5493884131698" target="_blank" rel="noreferrer">escribinos por WhatsApp</a>.
+                </span>
+              </p>
+            </div>
             <dl className="detail-specs">
               <div><dt>Material</dt><dd>{product.material}</dd></div>
               <div><dt>Calce</dt><dd>{product.fit}</dd></div>
@@ -712,6 +796,7 @@ function Storefront() {
   const [activeColor, setActiveColor] = useState("Todos");
   const [areColorOptionsOpen, setAreColorOptionsOpen] = useState(false);
   const [activeCollection, setActiveCollection] = useState("Todas");
+  const [areCollectionOptionsOpen, setAreCollectionOptionsOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [visibleProductCount, setVisibleProductCount] = useState(PRODUCTS_PER_PAGE);
   const [cart, setCart] = useState([]);
@@ -1025,7 +1110,7 @@ function Storefront() {
             </div>
           </div>
           {collectionOptions.length > 0 && (
-            <div className="collection-filter-row" role="group" aria-label="Filtrar por colección">
+            <div className={`collection-filter-row${areCollectionOptionsOpen ? " is-expanded" : ""}`} role="group" aria-label="Filtrar por colección">
               <span className="color-filter-label">Colección</span>
               <div className="category-filters">
                 {["Todas", ...collectionOptions].map((collection) => (
@@ -1043,6 +1128,17 @@ function Storefront() {
                   </button>
                 ))}
               </div>
+              {collectionOptions.length > 7 && (
+                <button
+                  className="collection-expand-toggle"
+                  type="button"
+                  aria-expanded={areCollectionOptionsOpen}
+                  onClick={() => setAreCollectionOptionsOpen((open) => !open)}
+                >
+                  {areCollectionOptionsOpen ? "Ver menos" : "Ver todas las colecciones"}
+                  <span aria-hidden="true">{areCollectionOptionsOpen ? "⌃" : "⌄"}</span>
+                </button>
+              )}
             </div>
           )}
           {catalogLoading ? (
@@ -1107,7 +1203,7 @@ function Storefront() {
             <div className="origin-copy">
               <p className="eyebrow">Un espacio para encontrarnos</p>
               <h2>LAS MENINAS<br /><em>Jujuy.</em></h2>
-              <p>Boutique de carteras y ropa interior. Te esperamos para ayudarte a encontrar algo especial.</p>
+              <p>Somos una boutique de lencería, carteras y accesorios. Te esperamos para ayudarte a encontrar algo especial.</p>
               <a className="button button-dark origin-faq-button" href="#preguntas-frecuentes">
                 Preguntas frecuentes <span aria-hidden="true">↓</span>
               </a>
@@ -1189,7 +1285,7 @@ function Storefront() {
             </details>
             <details>
               <summary>¿Puedo cambiar o devolver un producto? <span>+</span></summary>
-              <p>Consultanos por WhatsApp antes de comprar para confirmar las condiciones de cambios y devoluciones.</p>
+              <p>Sí, contamos con cambios y devoluciones. Escribinos por WhatsApp antes de comprar para consultar las condiciones específicas.</p>
             </details>
           </div>
         </section>
@@ -1198,7 +1294,7 @@ function Storefront() {
       <footer className="site-footer" id="contacto">
         <div className="footer-main">
           <a className="wordmark footer-wordmark" href="#inicio">LAS MENINAS<span className="wordmark-dot">.</span></a>
-          <p>Boutique de carteras y ropa interior.</p>
+          <p>Boutique de lencería, carteras y accesorios.</p>
           <a className="footer-email" href="https://wa.me/5493884131698" target="_blank" rel="noreferrer">
             WhatsApp · 388 413-1698 <span aria-hidden="true">↗</span>
           </a>

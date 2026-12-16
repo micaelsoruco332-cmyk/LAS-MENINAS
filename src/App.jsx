@@ -1186,8 +1186,8 @@ function Storefront() {
         <section className="sale-section scroll-reveal" id="ventas">
           <div className="sale-image">
             <img
-              src="https://images.unsplash.com/photo-1599836641623-a596a2c44abc?auto=format&fit=crop&w=1200&q=85"
-              alt="Conjunto de encaje en una composición floral"
+              src="/products/imagen.nosotras.webp"
+              alt="Lencería roja y negra sobre fondo marmolado"
               loading="lazy"
             />
           </div>
